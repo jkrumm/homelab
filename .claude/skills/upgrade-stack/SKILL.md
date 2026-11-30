@@ -1,6 +1,6 @@
 ---
 name: upgrade-stack
-description: Upgrade assistant for ALL manually-managed Docker containers with dependency checking, shared infrastructure awareness, and breaking change analysis
+description: Upgrade assistant for the manually pinned Karakeep sidecars (karakeep-meili, karakeep-chrome) with dependency checking and breaking change analysis
 context: fork
 ---
 
@@ -8,12 +8,12 @@ context: fork
 
 **When to use:**
 
-- Upgrading any container with `com.centurylinklabs.watchtower.enable: "false"` (manually-managed)
-- Checking all manually-managed containers for updates
+- Upgrading the Karakeep sidecars (`karakeep-chrome`, `karakeep-meili`)
+- Checking whether their pins still match the running Karakeep release
 
 **What this skill does:**
 
-1. Identifies all manually-managed containers from docker-compose.yml
+1. Reads the two sidecar pins from docker-compose.yml
 2. Researches latest stable versions and release notes for each
 3. Analyzes breaking changes and migration requirements
 4. Generates upgrade plan with tested version combinations
@@ -101,7 +101,7 @@ Watchtower-excluded** — the web app floats on `release` and Watchtower updates
 ## Usage
 
 ```bash
-# Check all manually-managed containers
+# Check both sidecar pins
 /upgrade-stack --check-all
 
 # Upgrade the Karakeep stack
@@ -137,7 +137,7 @@ Research all dependents first → backup → upgrade the sidecar → verify the 
 ### 1. Version Discovery
 
 - Parse docker-compose.yml for current versions/tags/SHA hashes
-- Identify all containers with `com.centurylinklabs.watchtower.enable: "false"`
+- Limit the run to the two Karakeep sidecars (see Manually-Managed Containers)
 - Build dependency graph
 
 ### 2. Research Latest Versions
