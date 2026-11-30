@@ -31,10 +31,11 @@ context: fork
 
 ## Manually-Managed Containers
 
-Only the two **Karakeep sidecars** (`karakeep-chrome`, `karakeep-meili`) pin images and opt out
-of Watchtower (`com.centurylinklabs.watchtower.enable: "false"`). Everything else — including Caddy (`caddybuilds/caddy-cloudflare:latest`)
-and the Karakeep **web app** itself (`karakeep:release`, a floating tag that Watchtower
-updates) — is Watchtower-managed and out of scope for this skill.
+Only the two **Karakeep sidecars** (`karakeep-chrome`, `karakeep-meili`) are upgraded by this skill; they pin images.
+Other containers opt out of Watchtower (`com.centurylinklabs.watchtower.enable: "false"`): `watchtower`, `restic-backup`,
+`host-agent`, `host-probe`, `proton-bridge`, `docker-socket-proxy-watchtower` and `dozzle-watchdog-logs` are pinned or
+local builds handled outside this skill. Caddy (`caddybuilds/caddy-cloudflare:latest`) and the Karakeep **web app** itself
+(`karakeep:release`, a floating tag) are Watchtower-managed and out of scope for this skill.
 
 ### Karakeep Tier
 
