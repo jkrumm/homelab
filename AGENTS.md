@@ -8,7 +8,7 @@ dashboard live in [`jkrumm/argo`](https://github.com/jkrumm/argo) on the Mac min
 
 Skills: `/audit` (health audit and repair), `/cloudflare` (DNS and tunnel ingress), `/docs`
 (one owning doc per fact; run it before committing a change to infrastructure or scripts),
-`/upgrade-stack <name>` (manually managed containers), `/commit`.
+`/upgrade-stack <name>` (Karakeep sidecar pins), `/commit`.
 
 ## Repository boundary: homelab vs homelab-private
 
