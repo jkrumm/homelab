@@ -66,45 +66,26 @@ Caddy is Watchtower-managed and out of scope.
 
 ### Documentation Sync
 
-- [ ] README.md "Quick Commands Cheatsheet"
+- [ ] README.md "Service Access" tables and "Infrastructure Overview" service count
 - [ ] README.md Table of Contents
-- [ ] AGENTS.md "Quick Reference Card"
-- [ ] AGENTS.md "Services Reference" tables
-- [ ] AGENTS.md "Available Scripts" table
+- [ ] AGENTS.md "Docker operations" and "Verify & Monitor"
+- [ ] `docs/docker-operations.md` make-target table
 - [ ] docs/\*.md behavior documentation
 
 ---
 
 ## Documentation Standards
 
-### Cheatsheet Categories (in order)
+### Where commands live
 
-1. SSH Access
-2. Docker Operations
-3. Git Workflow
-4. System Health
-5. Watchdog Management
-6. Container Diagnostics
-7. Uptime Kuma Config-as-Code
-8. HDD Diagnostics
-9. Restic Backup
-10. 1Password Secrets
-11. Emergency Commands
+Commands live in exactly one place each:
 
-### Command Format
+- `docs/docker-operations.md` — the make-target table (source of truth; `make help` is the live list)
+- `README.md` — setup steps and service access URLs
+- `AGENTS.md` — operating rules, gotchas and the commands that verify production
 
-**README.md (verbose, copy-paste ready):**
-
-```bash
-# Full SSH wrapper for remote execution
-ssh homelab "docker compose ps"
-```
-
-**AGENTS.md (table format, concise):**
-
-```markdown
-| `docker compose ps` | View all services |
-```
+When a command changes, update the file that owns it and link to it from the others.
+Never copy it into a second file.
 
 ### Behavior Documentation (docs/\*.md)
 
@@ -168,20 +149,22 @@ If changes found, update:
 **README.md:**
 
 - Infrastructure Overview (service count)
-- Service Access Cheatsheet (Public/Private/Internal tables)
-- Quick Commands Cheatsheet (new service commands)
+- Service Access tables (Public/Private/Internal/VPS/Tailscale)
 - Table of Contents (if structure changed)
 
 **AGENTS.md:**
 
-- Services Reference (Public/Private/Internal tables)
-- Quick Reference Card (command tables)
-- Available Scripts table
+- Docker operations (rules and gotchas; new make targets also go in the
+  `docs/docker-operations.md` table)
+- Verify & Monitor (new health URLs or probes)
 
 **docs/\*.md:**
 
 - Update behavior documentation if script logic changed
 - Verify timeouts and states match code
+- New script: document it in the one file that owns its use — the README.md setup step
+  that installs it, the AGENTS.md rule that runs it, or its runbook in `docs/` — plus
+  `docs/<script-name>-behaviors.md` when it has failure modes or recovery paths
 
 ### Phase 3: Extend /upgrade-stack (if needed)
 
@@ -199,8 +182,9 @@ If new multi-component stack detected:
 
 | File                                                           | What Gets Updated                                                                               |
 | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `README.md`                                                    | Quick Commands Cheatsheet, ToC, Service tables                                                  |
-| `AGENTS.md`                                                    | Quick Reference Card, Services Reference, Scripts table                                         |
+| `README.md`                                                    | ToC, Service Access tables, Infrastructure Overview                                             |
+| `AGENTS.md`                                                    | Operating rules, Docker operations, Verify & Monitor                                            |
+| `docs/docker-operations.md`                                    | Make-target table                                                                               |
 | `docs/watchdog-behaviors.md`                                   | Failure scenarios, recovery states                                                              |
 | `docs/*.md`                                                    | Behavior documentation for modified scripts                                                     |
 | `uptime-kuma/monitors.yaml`                                    | If monitor config changed                                                                       |
