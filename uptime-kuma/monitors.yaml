@@ -1078,7 +1078,7 @@ groups:
           - name: EmailGateway - HTTP
             type: keyword
             url: https://email-gateway.jkrumm.com/health
-            keyword: '{"ok":true}'
+            keyword: '"status":"ok"'
             interval: 161
             cloudflare_bypass: true
 
