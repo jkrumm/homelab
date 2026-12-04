@@ -421,7 +421,7 @@ check_docker_health() {
 
     for container in "${key_containers[@]}"; do
         if ! docker ps --filter "name=$container" --filter "status=running" \
-             --format "{{.Names}}" | grep -q "^$container$"; then
+             --format "{{.Names}}" | grep "^$container$" > /dev/null; then
             failed_containers+=("$container")
         fi
     done
@@ -513,7 +513,7 @@ attempt_mount_recovery() {
     log "Found mount device: $mount_device"
 
     # Check if USB device is connected (VIA Labs SATA adapter)
-    if ! lsusb | grep -E -q "VLI|VIA Labs.*SATA|2109:0715"; then
+    if ! lsusb | grep -E "VLI|VIA Labs.*SATA|2109:0715" > /dev/null; then
         log "❌ USB-SATA adapter NOT detected"
         log "The ORICO HDD enclosure is not visible to the system"
         # Already flagged means ntfy already heard it — the flagged branch retries every run
@@ -610,7 +610,7 @@ hdd_mapping_stale() {
 hdd_safe_for_docker() {
     mountpoint -q "$HDD_MOUNT_POINT" && return 0
     [[ -z "$(ls -A "$HDD_MOUNT_POINT" 2>/dev/null)" ]] || return 1
-    lsattr -d "$HDD_MOUNT_POINT" 2>/dev/null | cut -d' ' -f1 | grep -q i
+    lsattr -d "$HDD_MOUNT_POINT" 2>/dev/null | cut -d' ' -f1 | grep i > /dev/null
 }
 
 # Lock an unmounted, EMPTY bare mountpoint (chattr +i). Never deletes anything.
@@ -1003,7 +1003,7 @@ force_docker_cleanup() {
     log "Performing aggressive Docker cleanup and restart..."
 
     # Stop all containers gracefully first
-    if docker ps -q | grep -q .; then
+    if docker ps -q | grep . > /dev/null; then
         log "Stopping all running containers..."
         docker ps -q | xargs -r docker stop || true
     fi
@@ -1286,7 +1286,7 @@ analyze_failure_and_recover() {
         local mount_device
         mount_device=$(grep -E "\\s${HDD_MOUNT_POINT}\\s" /etc/fstab | awk '{print $1}')
 
-        if ! lsusb | grep -E -q "VLI|VIA Labs.*SATA|2109:0715"; then
+        if ! lsusb | grep -E "VLI|VIA Labs.*SATA|2109:0715" > /dev/null; then
             # USB device not connected - this is a hardware issue, not software
             log "🔍 DIAGNOSIS: HDD physically disconnected - requires manual intervention"
             notify "💿 Manual Intervention" "External HDD is not connected. This requires physical access to reconnect the drive."
@@ -1305,7 +1305,7 @@ analyze_failure_and_recover() {
             log "🔍 DIAGNOSIS: Mount failure despite device being present"
 
             # Check for I/O errors in dmesg (indicates unstable USB or failing drive)
-            if dmesg | tail -50 | grep -q -i "I/O error\|usb.*disconnect"; then
+            if dmesg | tail -50 | grep -i "I/O error\|usb.*disconnect" > /dev/null; then
                 log "⚠️ Detected I/O errors or USB instability in kernel log"
                 log "This suggests hardware issues (bad USB cable, failing drive, or power issues)"
 

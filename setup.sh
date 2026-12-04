@@ -429,7 +429,7 @@ echo -n "Unattended-upgrades: "
 [ -f /etc/apt/apt.conf.d/50unattended-upgrades-local ] && echo "configured" || echo "NOT CONFIGURED"
 
 echo -n "Watchdog cron: "
-crontab -l 2>/dev/null | grep -qF "$WATCHDOG_SCRIPT" && echo "active" || echo "NOT CONFIGURED"
+crontab -l 2>/dev/null | grep -F "$WATCHDOG_SCRIPT" > /dev/null && echo "active" || echo "NOT CONFIGURED"
 
 echo -n "Watchdog credentials: "
 # Authenticates rather than grepping /root/.profile for the export line: a token

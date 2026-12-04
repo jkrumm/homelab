@@ -67,7 +67,7 @@ run_case() {
   if [ "$want" = "noop" ]; then
     printf '%s\n' "$seed" | cmp -s - "$CRON_STORE" \
       || { echo "FAIL [$desc]: expected no-op but the spool was rewritten" >&2; pass=0; }
-    printf '%s\n' "$out" | grep -q 'already present' \
+    grep -q 'already present' <<< "$out" \
       || { echo "FAIL [$desc]: no-op did not report 'already present'" >&2; pass=0; }
   else
     [ "$store" = "$want" ] \

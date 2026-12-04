@@ -27,7 +27,7 @@ published="$(
   } | sort -u
 )"
 for t in $published; do
-  echo "$listed" | grep -qx "$t" || { echo "FAIL: this repo publishes to topic '$t', not in config/ntfy/topics.txt"; bad=1; }
+  grep -qx "$t" <<< "$listed" || { echo "FAIL: this repo publishes to topic '$t', not in config/ntfy/topics.txt"; bad=1; }
 done
 
 hits="$(git ls-files | grep -v -E '^(docs/decisions\.md|tests/test_ntfy_topics\.sh)$' | xargs grep -nE 'hooks\.slack\.com|SLACK_WEBHOOK|SLACK_BOT|slack\.com/api|xox[bp]-' 2>/dev/null || true)"

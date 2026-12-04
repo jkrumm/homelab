@@ -38,7 +38,7 @@ account_topics() { auth "$base_url/v1/account" | { grep -o '"topic":"[^"]*"' || 
 topics="$(grep -v -E '^[[:space:]]*(#|$)' "$TOPICS_FILE")"
 have="$(account_topics)"
 for topic in $topics; do
-  if echo "$have" | grep -qx "$topic"; then
+  if grep -x "$topic" <<< "$have" > /dev/null; then
     echo "already subscribed: $topic"
   else
     auth -X POST -d "{\"base_url\":\"$base_url\",\"topic\":\"$topic\"}" "$base_url/v1/account/subscription" > /dev/null
