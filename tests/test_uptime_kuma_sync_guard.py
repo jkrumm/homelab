@@ -1236,7 +1236,7 @@ def test_push_pause_state():
     for g in cfg["groups"]:
         found[g["name"]] = g
         walk(g)
-    for n in ("WeatherOrb Watchdog - Push", "WeatherOrb Watchdog - Degraded"):
+    for n in ("WeatherOrb Watchdog - Push", "WeatherOrb Watchdog Degraded - Push"):
         if found.get(n, {}).get("active") is not False:
             failures.append(f"{n} must be declared `active: false` while weatherorb V1 is frozen")
     return 7, 7 - len(failures), failures

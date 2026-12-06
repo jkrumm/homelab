@@ -618,8 +618,8 @@ groups:
       # StartInterval 900). Liveness since weatherorb Wave 31: it GETs this URL
       # unless a service (point API, tileserver) or a launchd job is dead, so
       # DOWN means a dead service or a gone watchdog/mini. Degraded pipelines
-      # (stale stores, failed rounds, …) page through "WeatherOrb Watchdog -
-      # Degraded" below and a GitHub issue. Which check failed is in
+      # (stale stores, failed rounds, …) page through "WeatherOrb Watchdog
+      # Degraded - Push" below and a GitHub issue. Which check failed is in
       # weatherorb/var/health.json on the mini.
       #
       # interval 2100 = 2× the 900s cadence + buffer, maxretries: 0 →
@@ -659,7 +659,7 @@ groups:
       # heartbeat stops by design. Remove `active: false` when weatherorb's
       # ops/V1_FROZEN is gone or V2 brings its own watchdog. Deliberately not
       # routed to weatherorb: an alert there would start an incident lead.
-      - name: WeatherOrb Watchdog - Degraded
+      - name: WeatherOrb Watchdog Degraded - Push
         type: push
         active: false
         interval: 2100
