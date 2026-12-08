@@ -6,7 +6,7 @@ paths:
 
 # Uptime Kuma Monitor Naming Convention
 
-Every leaf monitor name MUST end with a ` - <Type>` suffix. The last ` - ` (space-dash-space) separates the human-readable subject from the monitor's type.
+Every leaf monitor name MUST end with a ` - <Type>` suffix, except the one named exception under Pattern. The last ` - ` (space-dash-space) separates the human-readable subject from the monitor's type.
 
 ## Pattern
 
@@ -16,6 +16,7 @@ Every leaf monitor name MUST end with a ` - <Type>` suffix. The last ` - ` (spac
 
 - **Subject** — what is being monitored. May contain ` - ` for namespacing (e.g., `FPP - DB`).
 - **Type** — the *last* token, identifies how the check is performed. Always one of the values below.
+- **Exception** — `Home Line - Watchdog` (`type: push`) keeps its name: its watchers and `docs/ntfy.md` reference it, and a rename is a live identity change. No other leaf may skip the suffix.
 
 ## Allowed type suffixes
 
@@ -110,7 +111,7 @@ When adding either type, leave a comment in `monitors.yaml` pointing to the 1Pas
 
 After editing `monitors.yaml`:
 
-1. Every entry under `monitors:` that has no `type: group` must have a ` - <Type>` suffix matching the table above, and the suffix must agree with the entry's `type:` field.
+1. Every entry under `monitors:` that has no `type: group` must have a ` - <Type>` suffix matching the table above (`Home Line - Watchdog` is the exception), and the suffix must agree with the entry's `type:` field.
 2. Run `make uk-dry-run`. Pipe through this filter — empty output means safe to apply:
 
    ```bash
