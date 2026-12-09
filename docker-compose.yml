@@ -637,10 +637,11 @@ services:
       glance.hide: true
       com.centurylinklabs.watchtower.enable: 'false' # upstream-pinned tag
 
-  # Proton Mail Bridge — headless IMAP gateway for hello@ (email-gateway on the VPS reads
-  # it over Tailscale). Built from Proton's official signed .deb (packages/proton-bridge).
-  # IMAP only, bound to the Tailscale IP: no SMTP (sending stays on Resend), no Caddy,
-  # no tunnel. Waits for a one-time interactive login: `make proton-bridge-login`.
+  # Proton Mail Bridge — headless IMAP gateway for hello@. The mail core on the mini is its
+  # only consumer (reads it over Tailscale). Built from Proton's official signed .deb
+  # (packages/proton-bridge). IMAP only, bound to the Tailscale IP: no SMTP (sending is Amazon
+  # SES, never Bridge), no Caddy, no tunnel. Waits for a one-time interactive login:
+  # `make proton-bridge-login`.
   # State (vault, gpg keyring, pass store) lives in /data → restic; docs/proton-bridge.md.
   proton-bridge:
     build:
