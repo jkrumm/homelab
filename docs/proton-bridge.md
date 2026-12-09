@@ -1,15 +1,14 @@
 # Proton Mail Bridge (headless IMAP for hello@)
 
-`proton-bridge` exposes the Proton mailbox as IMAP so `email-gateway` (VPS, `proxy`
-docker network) can read it. Proton has no public API; Bridge is the official way in.
+`proton-bridge` exposes the Proton mailbox as IMAP so the mail core on the mini (`email-gateway/apps/mail-core`, native, `com.jkrumm.mail-core`) can read it. The mini is the only consumer. Proton has no public API; Bridge is the official way in.
 
 | | |
 |-|-|
 | Service | `proton-bridge` in `docker-compose.yml`, built from `packages/proton-bridge/` |
-| Endpoint | IMAP `${HOMELAB_TAILSCALE_IP}:1143` (STARTTLS, self-signed Bridge cert). **No SMTP** (sending stays on Resend), no Caddy entry, no tunnel |
+| Endpoint | IMAP `${HOMELAB_TAILSCALE_IP}:1143` (STARTTLS, self-signed Bridge cert). **No SMTP**: sending is Amazon SES (`eu-central-1`), never Bridge; no Caddy entry, no tunnel |
 | State | `/home/jkrumm/ssd/proton-bridge` → `/data` (`HOME`): vault, gpg keyring, pass store |
 | Backup | restic source `/sources/ProtonBridge`; gluon message cache + logs excluded (re-synced from Proton) |
-| Secrets | `op://vps/email-gateway/IMAP_USER`, `IMAP_PASSWORD` (read by `vps/apps/email-gateway/.env.tpl`) |
+| Secrets | `op://common/proton-bridge/IMAP_USER`, `IMAP_PASSWORD` (the hello@ entry, see login below; read by the mail core on the mini) |
 
 ## Why a local Dockerfile, not a community image
 
@@ -57,9 +56,9 @@ re-login / mode change.
 
 ## Tailnet ACL prerequisite
 
-The VPS → homelab grant in `dotfiles-private/tailscale-acl.jsonc` must include `tcp:1143`
-(it started as `tcp:443`, `tcp:2376`); without it the VPS times out on the port. Apply via
-`make tailscale-acl-diff` / `tailscale-acl-push` in the `dotfiles` repo (MacBook-only).
+The mini's grant in `dotfiles-private/tailscale-acl.jsonc` (`tag:devhost` → `tag:homelab`) must include
+`tcp:1143`; without it the mini times out on the port. No VPS grant is needed: the VPS holds no mail.
+Apply via `make tailscale-acl-diff` / `tailscale-acl-push` in the `dotfiles` repo (MacBook-only).
 
 ## Operate
 
