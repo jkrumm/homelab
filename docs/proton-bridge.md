@@ -1,6 +1,6 @@
-# Proton Mail Bridge (headless IMAP for hello@)
+# Proton Mail Bridge (headless IMAP for the Proton account)
 
-`proton-bridge` exposes the Proton mailbox as IMAP so the mail core on the mini (`email-gateway/apps/mail-core`, native, `com.jkrumm.mail-core`) can read it. The mini is the only consumer. Proton has no public API; Bridge is the official way in.
+`proton-bridge` exposes the Proton mailbox as IMAP so the mail core on the mini (`argo/apps/mail-core`, native, `com.jkrumm.mail-core`) can read it. The mini is the only consumer. Proton has no public API; Bridge is the official way in.
 
 | | |
 |-|-|
@@ -8,7 +8,7 @@
 | Endpoint | IMAP `${HOMELAB_TAILSCALE_IP}:1143` (STARTTLS, self-signed Bridge cert). **No SMTP**: sending is Amazon SES (`eu-central-1`), never Bridge; no Caddy entry, no tunnel |
 | State | `/home/jkrumm/ssd/proton-bridge` → `/data` (`HOME`): vault, gpg keyring, pass store |
 | Backup | restic source `/sources/ProtonBridge`; gluon message cache + logs excluded (re-synced from Proton) |
-| Secrets | `op://common/proton-bridge/IMAP_USER`, `IMAP_PASSWORD` (the hello@ entry, see login below; read by the mail core on the mini) |
+| Secrets | `op://mini/mail-core/BRIDGE_USER`, `BRIDGE_PASSWORD` (one login for the whole account in combined mode; read by the mail core on the mini). Every mail secret and its reader: dotfiles `docs/mail-secrets.md` |
 
 ## Why a local Dockerfile, not a community image
 
@@ -36,23 +36,34 @@ make proton-bridge-login     # stops the daemon, opens the Bridge CLI, restarts 
 In the `>>>` prompt:
 
 1. `login` — Proton username, password, 2FA code (and mailbox password if two-password mode).
-2. `change mode 0` — **toggles** combined ↔ split addresses (no target argument; answer `yes`).
-   Confirm it printed `changed to split`; run it again if it says `combined`. Split mode
-   gives each address (incl. `hello@`) its own IMAP credentials.
-3. `info 0` — prints IMAP address/port and, per address, the username and the generated
-   Bridge password. Take the **`hello@`** entry.
+2. `change mode 0` — **toggles** the mode (no target argument; answer `yes`). Combined is the wanted
+   mode: one login serves every address on the account. If `info` lists a login per address, run `change mode 0` and
+   check that it prints `changed to combined`.
+3. `info 0` — prints the IMAP address and port, and the username and the generated Bridge password of the account.
 4. `exit`.
 
-Store the credentials (on the MacBook, biometric `op`):
+Store the credentials in 1Password (the value goes on stdin; `--replace` overwrites the current one):
 
 ```bash
-op item create --account tkrumm --vault common --category login --title proton-bridge \
-  IMAP_USER=<hello@ username from info> IMAP_PASSWORD=<hello@ bridge password from info>
+secrets-run put op://mini/mail-core/BRIDGE_USER --replace        # username from info 0
+secrets-run put op://mini/mail-core/BRIDGE_PASSWORD --replace    # Bridge password from info 0
 ```
+
+A new Proton address needs no new credential: add it as one more comma-separated entry in `op://mini/mail-core/BRIDGE_ADDRESSES`.
 
 Re-login is only needed if the vault is lost/restored without the gpg keyring, or Proton
 revokes the session. The Bridge password is not the Proton password and rotates only on
 re-login / mode change.
+
+## Switching mode or re-login: order
+
+A running mail core reads a Bridge that changed under it and files mail in the wrong accounts. So:
+
+1. Stop the core: `launchctl bootout gui/$(id -u)/com.jkrumm.mail-core`.
+2. Switch Bridge (`make proton-bridge-login`, then `change mode 0` and `info 0`).
+3. Wait for Bridge's resync to finish (`make proton-bridge-logs`).
+4. Write `BRIDGE_USER` and `BRIDGE_PASSWORD` (see above).
+5. Start the core: `launchctl bootstrap` of the `com.jkrumm.mail-core` label, as argo's `docs/deploy.md` does.
 
 ## Tailnet ACL prerequisite
 
