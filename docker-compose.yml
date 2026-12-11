@@ -161,7 +161,7 @@ services:
   host-agent:
     build:
       context: packages/host-agent
-    image: host-agent:0.165.0
+    image: host-agent:0.165.0-waitfor
     container_name: host-agent
     restart: unless-stopped
     network_mode: host
@@ -197,7 +197,7 @@ services:
   host-probe:
     build:
       context: packages/host-agent
-    image: host-agent:0.165.0
+    image: host-agent:0.165.0-waitfor
     container_name: host-probe
     # docker_stats connects once at start and exits the collector when the proxy is not listening yet (a host boot
     # race). waitfor (packages/host-agent/waitfor) holds the collector back until the proxy answers, then execs it.
