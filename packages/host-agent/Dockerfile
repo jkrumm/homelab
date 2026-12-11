@@ -12,11 +12,16 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 COPY manifest.yaml .
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     GOOS=${TARGETOS} GOARCH=${TARGETARCH} builder --config manifest.yaml
+# waitfor: host-probe's start gate (holds the collector until the socket proxy answers); see docs/host-agent.md.
+COPY waitfor/ /src/waitfor/
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    cd /src/waitfor && GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -o /usr/local/bin/waitfor .
 # The persistent exporter queue lives here; a named volume mounted on it inherits this ownership.
 RUN mkdir -p /state
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:aafe993665bf6200db38a02c11a9351e782a84b6a45e7f33b6695638c88e3931
 COPY --from=build /src/_build/host-agent /host-agent
+COPY --from=build /usr/local/bin/waitfor /waitfor
 COPY --from=build --chown=65532:65532 /state /var/lib/host-agent
 USER 65532:65532
 ENTRYPOINT ["/host-agent"]

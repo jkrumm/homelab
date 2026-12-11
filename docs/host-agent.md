@@ -16,10 +16,12 @@ the read-only socket proxy by name (never the raw socket), so `host-probe` stays
 service; one cannot do both. The HTTP and ICMP checks of the VPS probe are not run here.
 
 **Image.** The vps repo publishes no image, so it is built on the server from `packages/host-agent` (`Dockerfile` and
-`manifest.yaml` copied unchanged from the vps repo's `agent/`). `make host-agent-deploy` builds (the `lowprio` builder, a
+`manifest.yaml` copied from the vps repo's `agent/`; this `Dockerfile` adds the `waitfor` start gate). `make host-agent-deploy` builds (the `lowprio` builder, a
 first build is several minutes of one slow core) and recreates both; a plain `make deploy` builds them only when the image is
 missing. To bump the collector: change the version in `manifest.yaml`, `Dockerfile`, the `image:` tag in `docker-compose.yml` and the
 `service.version` lines in `config/host-agent/host.yaml` and `probe.yaml`, then `make host-agent-deploy`; keep it in step with the vps repo.
+
+**Start gate.** `host-probe` runs `waitfor` (a static Go binary in the image, `packages/host-agent/waitfor`) as its entrypoint: it polls the socket proxy's `/_ping` and execs the collector once that answers, so a boot that starts `host-probe` first keeps it running with no restart. `host-agent` keeps the image's own entrypoint. While the proxy is down `host-probe` logs the wait and sends nothing. Revert: drop the `entrypoint`/`command` lines in `docker-compose.yml` and the `waitfor` lines in the Dockerfile.
 
 **Limits.** `mem_limit: 128m`, `cpus: 0.5`, `cpu_shares: 20` (a guest of the 4-core box, `docs/ssh-and-batch.md`), a
 `memory_limiter` at 96 MiB, no capability, read-only root filesystem. `host-agent` binds the whole host root read-only because

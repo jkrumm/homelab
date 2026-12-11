@@ -238,6 +238,7 @@ uk-export: ## Export current Uptime Kuma monitors to YAML
 # tests/test_watchdog_thermal.sh covers the CPU temperature alert hysteresis.
 test: ## Run the local regression suite (uptime-kuma sync guard + setup.sh cron replay + pipefail-head guard + ntfy topic guard + verify-monitors fixtures + watchdog decisions + thermal hysteresis) — no network, no server
 	uv run tests/test_uptime_kuma_sync_guard.py
+	cd packages/host-agent/waitfor && go test ./...
 	bash tests/test_setup_cron_replay.sh
 	bash tests/test_pipefail_head.sh
 	bash tests/test_ntfy_topics.sh
