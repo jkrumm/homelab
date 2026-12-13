@@ -482,11 +482,18 @@ groups:
       #
       # interval 172800 (2d) must exceed the agent's daily cadence so one missed
       # run — a sleeping laptop, a slow morning — does not page on its own.
+      #
+      # maxretries 0 is the exception to the push rule, and the reason is the cadence:
+      # this pusher beats once a day, so a down verdict never gets a second beat inside
+      # the retry window. With maxretries 1 the down push only went PENDING (silent), and
+      # the next beat 2 days later turned it DOWN with Kuma's generic "No heartbeat" text,
+      # which looked like a dead pusher (2026-12-12/13). At 0 a down push is DOWN at once
+      # and notifies with its own message. Time-to-DOWN is the 2-day interval, nothing more.
       - name: MacMini Drift - Push
         type: push
         interval: 172800 # 2 days — must exceed the agent's daily cadence
         retry_interval: 3600
-        maxretries: 1
+        maxretries: 0
 
       # The brain vault's continuous sync (dotfiles/brain/brain-sync.sh under
       # com.jkrumm.brain-sync, every 300s on the mini). It pulls, pushes when

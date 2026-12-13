@@ -51,6 +51,6 @@ ssh homelab "cd ~/homelab && op run --env-file=.env.tpl -- uptime-kuma/.venv/bin
   `maxretries: 8` (~8 min at the 60 s retry interval). A heartbeat script under `pipefail`
   never pipes into `head -1` (SIGPIPE kills it silently; `tests/test_pipefail_head.sh`).
 - **Push monitors use `maxretries: 1`** with `retry_interval` ≤ 3600 (time-to-DOWN is
-  `interval + maxretries × retry_interval`); the exceptions are `Software Factory - Push`
+  `interval + maxretries × retry_interval`); the exceptions are `Software Factory - Push` and `MacMini Drift - Push`
   (0) and `Home Line - Watchdog` (2), commented in `monitors.yaml`. Wiring a brand-new
   push monitor end to end is fully agentic; see `docs/decisions.md`.
