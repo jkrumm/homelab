@@ -265,7 +265,7 @@ For each CRITICAL and WARN finding: auto-fix reversible remediations (container 
 | Tailscale down                         | `ssh homelab "sudo systemctl restart tailscaled"`                                                                                                                                   |
 | Docker image bloat >20GB               | `ssh homelab "docker image prune -f"` (dangling only — safe)                                                                                                                        |
 | Apt security updates available         | `ssh homelab "sudo apt upgrade -y --only-upgrade"`                                                                                                                                  |
-| `/mnt/hdd` not mounted                 | Report mount failure + provide recovery hint (no auto-fix — LUKS encrypted, requires manual unlock)                                                                                 |
+| `/mnt/hdd` not mounted or unreadable   | Report mount failure + provide recovery hint (no auto-fix — LUKS encrypted, requires manual unlock)                                                                                 |
 | Disk >95% full                         | Report + suggest `docker system prune` — do NOT auto-run, show command for user to confirm                                                                                          |
 | Missing UptimeKuma monitor             | Edit correct monitors.yaml locally, add `container_name:` if needed, commit + push, then `ssh homelab "cd ~/homelab && git pull && make uk-sync"`                                   |
 
