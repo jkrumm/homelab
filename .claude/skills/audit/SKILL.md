@@ -98,12 +98,12 @@ If the container doesn't exist or has no output, report that the private watchdo
 ### Phase 4: Storage & Mounts
 
 ```bash
-ssh homelab "df -h --output=source,target,pcent | grep -v 'tmpfs\|efivarfs\|udev' && echo '---' && ls /mnt/hdd/ 2>&1 && echo '---' && docker system df"
+ssh homelab "df -h --output=source,target,pcent | grep -v 'tmpfs\|efivarfs\|udev' && echo '---' && (mountpoint -q /mnt/hdd && echo '/mnt/hdd: mounted' || echo '/mnt/hdd: NOT mounted') && (ls /mnt/hdd/ >/dev/null 2>&1 || echo '/mnt/hdd: directory unreadable') && echo '---' && docker system df"
 ```
 
 **Thresholds:**
 
-- CRITICAL: `/mnt/hdd` not mounted (ls fails or returns permission error)
+- CRITICAL: `/mnt/hdd` not mounted (`mountpoint -q` exits nonzero; a listable empty directory is still unmounted, so `ls` proves nothing about the mount)
 - WARN: any mount point >80% (includes root, /mnt/transfer, /mnt/hdd)
 - CRITICAL: any mount point >95%
 - WARN: Docker images reclaimable >10GB, Docker total reclaimable >80GB
