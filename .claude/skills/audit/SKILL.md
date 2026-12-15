@@ -103,7 +103,7 @@ ssh homelab "df -h --output=source,target,pcent | grep -v 'tmpfs\|efivarfs\|udev
 
 **Thresholds:**
 
-- CRITICAL: `/mnt/hdd` not mounted (`mountpoint -q` exits nonzero; a listable empty directory is still unmounted, so `ls` proves nothing about the mount)
+- CRITICAL: `/mnt/hdd` not mounted or its directory unreadable (`mountpoint -q` exits nonzero, or the directory check fails; a listable empty directory is still unmounted, so `ls` alone proves nothing about the mount)
 - WARN: any mount point >80% (includes root, /mnt/transfer, /mnt/hdd)
 - CRITICAL: any mount point >95%
 - WARN: Docker images reclaimable >10GB, Docker total reclaimable >80GB
