@@ -707,23 +707,6 @@ groups:
         retry_interval: 360
         maxretries: 1
 
-      # Backend server — every 5 min from hermes-serve-liveness.sh. `hermes serve`
-      # (:9119) is the JSON-RPC/WebSocket backend Hermes Desktop connects to;
-      # separate process from the chat gateway, which upstream expects.
-      # Removed 2026-09-07 with the serve teardown, restored 2026-10-15 (owner
-      # decision: Desktop is a surface again). Hermes WebUI - Push stays gone.
-      # The heartbeat asserts /api/status reports auth_required=true, not just
-      # that the port answers: /api/status is a PUBLIC path by design (it is how a
-      # client discovers whether auth is needed), so a misconfigured auth provider
-      # answers 200 and looks healthy while exposing a socket that drives the agent.
-      # Push URL → 1Password hermes/uptime-kuma/serve-push-url
-      - name: Hermes Serve - Push
-        type: push
-        interval: 14400 # 4 h backstop (ops-signals §2): ≥ 2× warden's 2 h verdict budget, so warden acts first
-        timeout: 48
-        retry_interval: 3600
-        maxretries: 1
-
       # Daily backup → /mnt/hdd/backups/hermes/ from hermes-backup.sh at 03:00.
       # Push URL → 1Password hermes/uptime-kuma/backup-push-url
       - name: Hermes Backup - Push
