@@ -110,7 +110,7 @@ or `make caddy-reload`; each `git pull`s on the server and applies with secrets 
   to beats, `status` 0 DOWN, 1 UP, 2 PENDING, 3 MAINTENANCE). Healthy means the last beat of every
   listed monitor is UP (3 is fine); incidents and maintenance windows are informational only.
 - **Kuma monitor:** `HomeLab Watchdog - Push`.
-- **OTel `service.name`:** `host-agent` (host metrics) and `host-probe` (container metrics), `host.name=homelab`, sent
+- **OTel `service.name`:** `host-agent` (host metrics) and `host-probe` (container metrics and ICMP to 1.1.1.1/8.8.8.8/9.9.9.9), `host.name=homelab`, sent
   to ClickStack on the VPS (`docs/host-agent.md`: two containers, key, queue, footprint, parity with the retired Beszel alerts). No receiver runs here.
 - `make verify` (needs `jq`) checks the status page, then `scripts/verify-monitors.sh` checks every
   active non-group monitor through Argo on the mini (`127.0.0.1:7737/api/uptime-kuma/monitors`,
