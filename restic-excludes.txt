@@ -35,6 +35,12 @@
 *.tmp
 **/.tmp/**
 
+# In-flight dumps: the mini's nightly Postgres dump (backups/vps-mini-postgres/<ts>.incomplete) is
+# renamed to <ts> when done, at 02:19-02:35 UTC; the backup starts at 02:30 UTC and a rename
+# mid-scan made restic exit 3 ("Backup incomplete", Kuma push down, 2026-12-18). A dump is
+# picked up under its final name by the next run.
+*.incomplete
+
 # SQLite shared-memory index and rollback journals (rebuildable). The -wal file is
 # deliberately NOT excluded: it holds committed data of a WAL-mode DB (docs/backups.md)
 *-shm
