@@ -1,6 +1,6 @@
 # host-agent, container half: container.* metrics through the read-only docker-socket-proxy (never the raw socket).
-# Same docker_stats set as the VPS (vps repo, agent/config/vps-probe.yaml), plus its ICMP check (three public resolvers,
-# Quad9 added) so the homelab's own internet line is measured; the VPS HTTP checks are not run here.
+# Same docker_stats set as the VPS (vps repo, agent/config/vps-probe.yaml), plus its ICMP check (the same two public
+# resolvers, Cloudflare and Google) so the homelab's own internet line is measured; the VPS HTTP checks are not run here.
 # Runs on the bridge network (`socket-proxy`, plus `host-agent-egress` for the line out): docker_stats reaches the proxy
 # by name, and unprivileged ICMP needs the ping_group_range Docker sets in a bridge container (a host-namespace agent has none).
 # Host metrics are the other half (host.yaml). Environment (docker-compose.yml):
@@ -45,12 +45,11 @@ receivers:
         enabled: false
   icmp_check:
     collection_interval: 60s
-    # 1.1.1.1 Cloudflare, 8.8.8.8 Google, 9.9.9.9 Quad9. The receiver has no target name: the resolver is the
+    # 1.1.1.1 Cloudflare, 8.8.8.8 Google (the VPS probe's two resolvers). The receiver has no target name: the resolver is the
     # `net.peer.name` resource attribute (the address), the same as the VPS series.
     targets:
       - { host: "1.1.1.1", ping_count: 3 }
       - { host: "8.8.8.8", ping_count: 3 }
-      - { host: "9.9.9.9", ping_count: 3 }
 
 processors:
   memory_limiter:

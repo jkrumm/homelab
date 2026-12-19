@@ -8,14 +8,14 @@ repo's `docs/observability.md` → Host agent). They replaced Beszel (removed 20
 | Container | Network | `service.name` | Collects | Config |
 |-|-|-|-|-|
 | `host-agent` | host namespace | `host-agent` | `system.*`: CPU, memory, load, swap, disk I/O, filesystem utilisation per mount, network I/O per interface, process counts, uptime | `config/host-agent/host.yaml` |
-| `host-probe` | bridge: `socket-proxy` (internal) and `host-agent-egress` | `host-probe` | `container.*` through `docker-socket-proxy` (CPU, memory, restarts, health); `ping.*` ICMP round trips to three public resolvers | `config/host-agent/probe.yaml` |
+| `host-probe` | bridge: `socket-proxy` (internal) and `host-agent-egress` | `host-probe` | `container.*` through `docker-socket-proxy` (CPU, memory, restarts, health); `ping.*` ICMP round trips to two public resolvers | `config/host-agent/probe.yaml` |
 
 **Why two containers.** Same reason as on the VPS: the network scraper reads `/proc/net/dev`, which shows the namespace of
 the reading process, so `host-agent` shares the host namespace (and mounts `/` read-only at `/hostfs`); `docker_stats` reaches
 the read-only socket proxy by name (never the raw socket), so `host-probe` stays on the bridge. The Issue asked for one
 service; one cannot do both. The VPS probe's HTTP checks are not run here; its ICMP check is (below).
 
-**Internet line.** `host-probe` runs the `icmp_check` receiver every 60 s, 3 echo requests per target, to 1.1.1.1 (Cloudflare), 8.8.8.8 (Google) and 9.9.9.9 (Quad9): the VPS probe's two targets plus Quad9, so one reader serves both sites (`host.name` tells them apart, `service.name=host-probe` on both). It lives in `host-probe` and not `host-agent` because unprivileged ICMP needs the `ping_group_range` Docker sets in a bridge container; the host namespace has none to use. The receiver has no target name: the resolver is the `net.peer.name` resource attribute (the address, `net.peer.ip` the same). No gateway probe (its address stays out of the repo), no speed test, no alerting. Metrics: see Internet line metrics below.
+**Internet line.** `host-probe` runs the `icmp_check` receiver every 60 s, 3 echo requests per target, to 1.1.1.1 (Cloudflare) and 8.8.8.8 (Google): the same two targets as the VPS probe, so one reader serves both sites (`host.name` tells them apart, `service.name=host-probe` on both). It lives in `host-probe` and not `host-agent` because unprivileged ICMP needs the `ping_group_range` Docker sets in a bridge container; the host namespace has none to use. The receiver has no target name: the resolver is the `net.peer.name` resource attribute (the address, `net.peer.ip` the same). No gateway probe (its address stays out of the repo), no speed test, no alerting. Metrics: see Internet line metrics below.
 
 **Image.** The vps repo publishes no image, so it is built on the server from `packages/host-agent` (`Dockerfile` and
 `manifest.yaml` copied from the vps repo's `agent/`; this `Dockerfile` adds the `waitfor` start gate). `make host-agent-deploy` builds (the `lowprio` builder, a
@@ -99,14 +99,13 @@ and in the rehearsal on this host (the queue file grew on the volume while the e
 |-|-|
 | `1.1.1.1` | Cloudflare |
 | `8.8.8.8` | Google |
-| `9.9.9.9` | Quad9 |
 
-A line outage shows as `ping.loss.ratio` 100 on all three; one target alone is that resolver's problem.
+A line outage shows as `ping.loss.ratio` 100 on both; one target alone is that resolver's problem.
 
 ## Verify
 
 ```bash
 ssh homelab 'docker logs --tail 20 host-agent; docker logs --tail 20 host-probe; docker stats --no-stream host-agent host-probe'
-# ClickStack (skill otel): ping.rtt.avg and ping.loss.ratio per net.peer.name (1.1.1.1, 8.8.8.8, 9.9.9.9), system.cpu.utilization, system.memory.utilization, system.filesystem.utilization (mountpoint / and /mnt/hdd),
+# ClickStack (skill otel): ping.rtt.avg and ping.loss.ratio per net.peer.name (1.1.1.1, 8.8.8.8), system.cpu.utilization, system.memory.utilization, system.filesystem.utilization (mountpoint / and /mnt/hdd),
 # system.network.io and container.* with ResourceAttributes['host.name'] = 'homelab'
 ```
