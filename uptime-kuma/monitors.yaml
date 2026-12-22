@@ -865,11 +865,22 @@ groups:
         headers:
           Authorization: 'Bearer ${FPP_SERVER_AUTH}'
 
-      # v9 beta host (vps Issue 3041). No container sits behind the route until the first
-      # fpp-api image is rolled out: keep paused, remove active: false once /api/health answers 200.
+      # v9 beta host (vps Issue 3041). Keyword, not bare 200: a degraded API still answers 200,
+      # so the body must say "status":"ok".
       - name: FPP Next - HTTP
-        type: http
+        type: keyword
         url: https://next.free-planning-poker.com/api/health
+        keyword: '"status":"ok"'
+        ip_family: 6
+        cloudflare_bypass: true
+
+      # v9 apex (vps Issue 3041). Paused until the cutover: the cutover turns this monitor on and
+      # turns v1's FPP - Server - HTTP and FPP - Analytics - HTTP off. Until then the apex answers
+      # a static page, so an unpaused probe here would read healthy while v9 is dead.
+      - name: FPP v9 - HTTP
+        type: keyword
+        url: https://free-planning-poker.com/api/health
+        keyword: '"status":"ok"'
         ip_family: 6
         cloudflare_bypass: true
         active: false
