@@ -25,7 +25,7 @@ HomeLab Tailscale IP. Full rationale: `docs/decisions.md`.
 `socket-proxy`, `host-agent-egress` (host-probe's way out to ClickStack), `socket-proxy-watchtower`,
 `socket-proxy-claude`, `watchtower-egress`, `proton-bridge`, `karakeep-internal`.
 
-**Tailnet:** `dinosaur-sole.ts.net`. Device IPs are placeholders in every tracked file —
+**Tailnet:** `<tailnet>.ts.net`. Device IPs are placeholders in every tracked file —
 resolve the real ones via `tailscale status` or the admin console, never hardcode them here.
 
 ## Docker socket security

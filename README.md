@@ -92,7 +92,7 @@ served there; Kuma probes it through the mini door, not from the homelab).
 #### Tailscale devices
 
 `ssh homelab` / `ssh vps` (aliases resolve via `~/.ssh/config`, Tailscale mesh,
-tailnet `dinosaur-sole.ts.net`). Device IPs are placeholders in every tracked file —
+tailnet `<tailnet>.ts.net`). Device IPs are placeholders in every tracked file —
 read the real ones from `tailscale status` or the admin console.
 
 ---
