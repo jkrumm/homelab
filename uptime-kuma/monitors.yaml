@@ -418,33 +418,6 @@ groups:
         retry_interval: 600
         maxretries: 1
 
-      # Collie — the phone control surface for the herd on the Mac mini
-      # (dotfiles: `make collie-setup`). Its OWN monitor rather than a sixth
-      # component of the composite above, because it does not fail with the
-      # other five: it is opt-in per machine and can be absent, down or
-      # mis-hardened while herdr-core/sshd/tailscaled are all perfectly fine.
-      # Folding it in would mark the dev host DOWN and implicate four healthy
-      # components — the same reasoning that keeps the composite composite,
-      # pointed the other way.
-      #
-      # Driven by the SAME agent and script as the monitor above
-      # (devhost-health-check.sh, com.jkrumm.devhost-health, every 300s) —
-      # one scheduler, two push targets. A second LaunchAgent would be
-      # duplication; only the URL differs.
-      #
-      # What it asserts is deliberately more than liveness: the bridge answers
-      # 200 on loopback AND a spoofed Host header still returns 403. Collie's
-      # hardening lives in a .env that launchd does not load on its own, so a
-      # mis-started bridge passes every liveness probe with its DNS-rebinding
-      # guard silently gone — this monitor is the only thing that sees that.
-      # Created BY uk-sync (id=205, 2026-07-28) — the first push monitor here that
-      # was not made by hand, and the one that disproved the note repeated above.
-      - name: MacMini Collie - Push
-        type: push
-        interval: 14400 # 4 h backstop (ops-signals §2): ≥ 2× warden's 2 h verdict budget, so warden acts first
-        retry_interval: 3600
-        maxretries: 1
-
       # The software-factory server on the Mac mini (~/SourceRoot/software-factory).
       # It judges its own liveness — "the tick advanced and the queue moved within
       # 30 minutes", GET /health heartbeat.ok — and dotfiles/scripts/devhost-health-check.sh
