@@ -37,8 +37,9 @@ RUN chmod 0755 /entrypoint.sh
 
 USER bridge
 ENV HOME=/data GNUPGHOME=/data/.gnupg
-# socat relay: Bridge only ever listens on 127.0.0.1:1143, so relay 0.0.0.0:143 -> it.
-EXPOSE 143
+# socat relays: Bridge only ever listens on 127.0.0.1 (IMAP 1143, SMTP 1025), so relay
+# 0.0.0.0:143 and :25 -> them.
+EXPOSE 25 143
 
 HEALTHCHECK --interval=60s --timeout=5s --start-period=30s --retries=3 \
   CMD pgrep -x socat >/dev/null && pgrep -f bridge >/dev/null || exit 1

@@ -1,5 +1,5 @@
 #!/bin/bash
-# daemon (default): keychain init + socat relay + Bridge --noninteractive (waits for login)
+# daemon (default): keychain init + socat relays + Bridge --noninteractive (waits for login)
 # cli:              keychain init + interactive Bridge CLI (make proton-bridge-login)
 set -euo pipefail
 
@@ -18,6 +18,7 @@ case "${1:-daemon}" in
     ;;
   daemon)
     socat TCP-LISTEN:143,fork,reuseaddr TCP:127.0.0.1:1143 &
+    socat TCP-LISTEN:25,fork,reuseaddr TCP:127.0.0.1:1025 &
     exec protonmail-bridge --noninteractive
     ;;
   *)

@@ -1,11 +1,12 @@
-# Proton Mail Bridge (headless IMAP for the Proton account)
+# Proton Mail Bridge (headless IMAP and SMTP for the Proton account)
 
-`proton-bridge` exposes the Proton mailbox as IMAP so the mail core on the mini (`argo/apps/mail-core`, native, `com.jkrumm.mail-core`) can read it. The mini is the only consumer. Proton has no public API; Bridge is the official way in.
+`proton-bridge` exposes the Proton mailbox as IMAP and SMTP so the mail core on the mini (`argo/apps/mail-core`, native, `com.jkrumm.mail-core`) can read it. The mini is the only consumer. Proton has no public API; Bridge is the official way in.
 
 | | |
 |-|-|
 | Service | `proton-bridge` in `docker-compose.yml`, built from `packages/proton-bridge/` |
-| Endpoint | IMAP `${HOMELAB_TAILSCALE_IP}:1143` (STARTTLS, self-signed Bridge cert). **No SMTP**: sending is Amazon SES (`eu-central-1`), never Bridge; no Caddy entry, no tunnel |
+| Endpoint | IMAP `${HOMELAB_TAILSCALE_IP}:1143` and SMTP `${HOMELAB_TAILSCALE_IP}:1025` (both STARTTLS, self-signed Bridge cert); no Caddy entry, no tunnel |
+| Sending | Bridge SMTP is for the mail core's sends the owner confirms. Application mail stays on Amazon SES (`eu-central-1`) |
 | State | `/home/jkrumm/ssd/proton-bridge` → `/data` (`HOME`): vault, gpg keyring, pass store |
 | Backup | restic source `/sources/ProtonBridge`; gluon message cache + logs excluded (re-synced from Proton) |
 | Secrets | `op://mini/mail-core/BRIDGE_USER`, `BRIDGE_PASSWORD` (one login for the whole account in combined mode; read by the mail core on the mini). Every mail secret and its reader: dotfiles `docs/mail-secrets.md` |
@@ -22,9 +23,9 @@ installs Proton's **official `.deb`** pinned to one version and verifies it twic
    which is itself pinned by SHA-256 of `bridge_pubkey.gpg` **and** by full fingerprint.
 
 Keychain is `pass` + a passphrase-less gpg key generated on first boot (Bridge selects
-`pass` automatically when present). Bridge only ever listens on `127.0.0.1:1143` inside
-the container, so an in-container `socat` relays `0.0.0.0:143` → it; compose publishes
-that on the Tailscale IP only. **Upgrade:** bump `BRIDGE_VERSION` + `BRIDGE_DEB_SHA256`
+`pass` automatically when present). Bridge only ever listens on `127.0.0.1` inside
+the container (IMAP 1143, SMTP 1025), so two in-container `socat` relays forward
+`0.0.0.0:143` and `:25` → them; compose publishes both on the Tailscale IP only. **Upgrade:** bump `BRIDGE_VERSION` + `BRIDGE_DEB_SHA256`
 in the Dockerfile (Watchtower does not touch it), then `make proton-bridge-deploy`.
 
 ## First-time login (interactive — Proton password + 2FA cannot be automated)

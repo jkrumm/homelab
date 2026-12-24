@@ -62,7 +62,7 @@ help: ## Show all targets
 	@echo "    make verify              Probe production: status page + every active Kuma monitor via Argo (exit 0 = none DOWN)"
 	@echo "    make version             Print the commit sha the server checkout runs"
 	@echo ""
-	@echo "  Proton Bridge (IMAP for hello@, Tailscale-only — docs/proton-bridge.md):"
+	@echo "  Proton Bridge (IMAP + SMTP, Tailscale-only — docs/proton-bridge.md):"
 	@echo "    make proton-bridge-deploy   Full deploy: git pull + rebuild (no cache) + up"
 	@echo "    make host-agent-deploy      Build + recreate host-agent and host-probe (metrics agent, docs/host-agent.md)"
 	@echo "    make proton-bridge-login    Interactive Bridge CLI (login, change mode, info) — one-time"

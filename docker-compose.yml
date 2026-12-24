@@ -643,8 +643,8 @@ services:
 
   # Proton Mail Bridge — headless IMAP gateway for hello@. The mail core on the mini is its
   # only consumer (reads it over Tailscale). Built from Proton's official signed .deb
-  # (packages/proton-bridge). IMAP only, bound to the Tailscale IP: no SMTP (sending is Amazon
-  # SES, never Bridge), no Caddy, no tunnel. Waits for a one-time interactive login:
+  # (packages/proton-bridge). IMAP and SMTP, bound to the Tailscale IP: no Caddy, no tunnel.
+  # SMTP is for the mail core's sends the owner confirms; application mail stays on Amazon SES. Waits for a one-time interactive login:
   # `make proton-bridge-login`.
   # State (vault, gpg keyring, pass store) lives in /data → restic; docs/proton-bridge.md.
   proton-bridge:
@@ -661,6 +661,7 @@ services:
       - proton-bridge
     ports:
       - '${HOMELAB_TAILSCALE_IP}:1143:143'
+      - '${HOMELAB_TAILSCALE_IP}:1025:25'
     volumes:
       - /home/jkrumm/ssd/proton-bridge:/data
     deploy:
@@ -698,6 +699,6 @@ networks:
   watchtower-egress:
     driver: bridge # Tailnet access to ntfy for notifications (Watchtower)
   proton-bridge:
-    driver: bridge # egress to Proton; IMAP published on the Tailscale IP only
+    driver: bridge # egress to Proton; IMAP and SMTP published on the Tailscale IP only
   karakeep-internal:
     driver: bridge # Karakeep web ⇄ meili ⇄ chrome; chrome needs egress to crawl pages
