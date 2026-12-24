@@ -69,7 +69,7 @@ A running mail core reads a Bridge that changed under it and files mail in the w
 ## Tailnet ACL prerequisite
 
 The mini's grant in `dotfiles-private/tailscale-acl.jsonc` (`tag:devhost` → `tag:homelab`) must include
-`tcp:1143`; without it the mini times out on the port. No VPS grant is needed: the VPS holds no mail.
+`tcp:1143` (IMAP) and `tcp:1025` (SMTP); without them the mini times out on the port. No VPS grant is needed: the VPS holds no mail.
 Apply via `make tailscale-acl-diff` / `tailscale-acl-push` in the `dotfiles` repo (MacBook-only).
 
 ## Operate
@@ -78,7 +78,7 @@ Apply via `make tailscale-acl-diff` / `tailscale-acl-push` in the `dotfiles` rep
 |-|-|
 | `make proton-bridge-deploy` | pull + rebuild (no cache) + up |
 | `make proton-bridge-restart` / `-logs` | restart / follow logs |
-| Client settings | host `${HOMELAB_TAILSCALE_IP}` (tailnet), port 1143, STARTTLS, self-signed cert → client must skip verification or trust it; user/password from 1Password |
+| Client settings | host `${HOMELAB_TAILSCALE_IP}` (tailnet), port 1143 (IMAP) or 1025 (SMTP), STARTTLS, self-signed cert → client must skip verification or trust it; user/password from 1Password |
 
 Backup restore: restore `/sources/ProtonBridge` (vault + `.gnupg` + `.password-store` must
 come back **together**), start the container; Bridge re-syncs the message cache.
