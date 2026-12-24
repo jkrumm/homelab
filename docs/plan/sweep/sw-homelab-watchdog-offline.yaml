@@ -12,15 +12,15 @@ facts:
     scripts/homelab_watchdog.sh, tests/test_watchdog_decisions.sh, docs/watchdog-behaviors.md.
   change: |-
     - Credential loading never ends the run: local checks and repairs go on, notifications stay queued, heartbeat and flush are skipped. A missing monitor token reads as unknown, never as down.
-    - Without credentials the reboot rung and `op run` compose calls stay off, as today.
-    - Tailscale check and handler run before the mount check, outside the escalation result.
-    - The external-only hold gets its own file; restart once, then quiet, stays.
+    - Without credentials the reboot rung, force_docker_cleanup, restore_vpn_stack and the `op run` compose calls stay off, and the state never goes above 3: the cleanup stops every container (line 1008) and only the compose call (line 1018) starts them again.
+    - Tailscale check and handler run before the mount check, outside the escalation result; both `tailscale status` calls get `timeout 15`, the op calls `timeout 20`, so a hung daemon cannot hold the lock and block the disk repair.
+    - The external-only hold gets its own file; restart once, then quiet, stays. When all local checks pass the state goes back to 0, also while the hold is on; a run whose external check passes removes the file. Rewrite the test cases at tests/test_watchdog_decisions.sh:78 and :94, which pin the held state.
     - Skip the external wait when a local check already failed; one patience budget over all attempts, below 700 s.
-    - Bearer and push tokens leave argv: header files by process substitution, `curl -K` for the push URL (scripts/homelab_watchdog.sh:193).
+    - Bearer and push tokens leave argv: header files by process substitution, `curl -K` for the push URL (scripts/homelab_watchdog.sh:193); the test's fake curl then reads the config file.
   acceptance: |-
-    - New sequence tests: op failing with the disk gone; op failing with Docker down; tailscaled down with the disk gone; external-only hold followed by internet down (starts at rung 1); verify_recovery bounded.
+    - New sequence tests, the offline ones in a child bash with the script's own set -e (the test shell runs set +e and cannot see an exit): op failing with the disk gone; op failing with Docker down over three runs: no docker stop, no reboot, state at most 3, and the first run with credentials calls compose; tailscaled down or hanging with the disk gone.
+    - External monitor down throughout, internet down, up, down: the second loss starts at rung 1. Hold, healthy run, external-only again: one restart. verify_recovery bounded.
     - `make check` passes; after deploy one real run logs "All systems healthy".
-    - Measured first, read-only: what `op` does without network, by its exit code and time, on the mini.
   decided: |-
     - No new reboot path and no change to the disk reopen: the sweep's.
   not: |-

@@ -5,7 +5,7 @@ after: [sw-homelab-watchdog-disk]
 facts:
   why: |-
     - The drill samples three files per source it happens to find and wants ten in total (scripts/restic-restore-check.sh:33). A source folder that became empty passes the nightly push and the drill.
-    - The one dump it verifies is the final dump of a retired service (scripts/restic-restore-check.sh:37), not the nightly dump of the live databases.
+    - The one dump it verifies is the final dump of a retired service (scripts/restic-restore-check.sh:37), not the nightly dump of the live databases. No application database is ever opened: a torn SQLite copy passes.
     - The excludes for build, dist, target and .cache apply in every source (restic-excludes.txt:26), so documents in a folder of that name are left out.
     - One odd file name stops the archive sealing for good, unseen (scripts/weatherorb-archive-seal.sh:37). (second reader: confirmed)
   what: |-
@@ -13,6 +13,7 @@ facts:
   change: |-
     - Compare the mounted sources with the snapshot: each mount point needs at least one file, else fail and name it.
     - Restore the newest complete nightly dump folder and check its SHA256SUMS; fail when none exists or it is over 48 h older than the snapshot.
+    - Restore a fixed list of the application databases, each with its -wal file, independent of the sample and of the skip for changed files, and run PRAGMA quick_check on the copy (first find where an sqlite tool exists).
     - Anchor the four build excludes to the development source. Leave node_modules, *.incomplete and *-journal.
     - Seal the good files first, then exit non-zero.
     - Write into docs/backups.md: how to bring back hidden object versions, and the rewire steps after a loss of the monitor data.
