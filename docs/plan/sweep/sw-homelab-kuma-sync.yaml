@@ -1,0 +1,23 @@
+title: "The monitor sync cannot delete monitors of a file it did not load"
+kind: chore
+prio: 10
+after: [sw-homelab-monitors]
+facts:
+  why: |-
+    - Orphan deletion trusts the files it was given: a run without the extra config files lists their monitors as orphans and can delete them with history and push tokens (uptime-kuma/sync.py:619).
+    - The re-read before a create returns the list cached at login (uptime-kuma/sync.py:573), so the guard against doubles sees nothing new.
+    - The export writes only direct children, drops headers and has no reader (uptime-kuma/sync.py:646). (second reader: confirmed)
+  what: |-
+    uptime-kuma/sync.py, Makefile, tests/test_uptime_kuma_sync_guard.py, uptime-kuma/AGENTS.md, docs/docker-operations.md.
+  change: |-
+    - Orphan deletion (not the sync) refuses unless every expected extra file was passed and found. The expected list comes from the Makefile call, not from a default path in the script.
+    - Force a fresh list before a create; the test's fake caches like the library.
+    - Delete export_monitors, its flag, uk-export, its test and its doc lines.
+    - One line in place of the drifted list of test suites.
+  acceptance: |-
+    - Tests: orphan deletion without the extra files exits non-zero and deletes nothing; a monitor added after login is found.
+    - `make check` and uk-dry-run pass with no change listed.
+  decided: |-
+    - The exit code for a found double stays 5: the sweep's.
+  not: |-
+    The monitors themselves.

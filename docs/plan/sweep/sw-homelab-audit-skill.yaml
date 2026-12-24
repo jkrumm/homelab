@@ -1,0 +1,24 @@
+title: "The audit skill stops putting a password on the command line, and stale parts go"
+kind: chore
+prio: 0
+after: [sw-homelab-restore-drill, sw-homelab-kuma-sync, dotfiles-private:sw-sec-homelab-proxy]
+facts:
+  why: |-
+    - The audit skill puts the server's sudo password into the ssh command line (.claude/skills/audit/SKILL.md:260), where local and remote process lists show it and an agent may type it into a transcript.
+    - It also tells the agent to run a target over ssh that opens ssh itself (line 62), and exempts containers no stack has.
+    - BETTERSTACK_TOKEN in .env.tpl:74 has no reader. README.md:163 describes certificates, a session length and a migration that no longer apply.
+    - scripts/weatherorb-accounts-restore-check.sh has no caller. (second reader: confirmed)
+  what: |-
+    .claude/skills/audit/SKILL.md, .env.tpl, README.md, scripts/weatherorb-accounts-restore-check.sh, docs/s3.md, docs/backups.md, scripts/verify-monitors.sh.
+  change: |-
+    - `op read <ref> | ssh homelab 'sudo -S -p "" <cmd>'` in all three places.
+    - verify-monitors.sh sends its bearer through a header file; docs/s3.md passes the key by variable name.
+    - Local make uk-sync in the skill; drop the exemption.
+    - Delete the env line, the stale README parts and the script; README points at docs/backups.md for backup targets.
+  acceptance: |-
+    - No `echo` or literal of a password left in .claude or docs (grep in the Issue).
+    - `make check` and make verify pass; the audit skill's three commands run once.
+  decided: |-
+    - docs/decisions.md keeps its history: the sweep's.
+  not: |-
+    Dashboard content; its config belongs to the security row.

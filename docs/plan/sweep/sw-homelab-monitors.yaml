@@ -1,0 +1,25 @@
+title: "Failed backups page the same day, and the unwatched jobs and sites get a monitor"
+kind: chore
+prio: 20
+facts:
+  why: |-
+    - With maxretries 1 a reported failure is held as pending until the next interval: the restore drill and the read check page 3 to 6 days late, the weekly check about one day (uptime-kuma/monitors.yaml:205).
+    - Two nightly VPS backups report to no monitor, and their copies expire after 14 days (jkrumm/vps scripts/backup-email-gateway.sh:30).
+    - jkrumm.com, basalt-ui.com and rollhook.com have no down alert.
+    - The two "- Uptime" monitors ask the BetterStack API and take any 200, so an outage it reports stays green (uptime-kuma/monitors.yaml:224).
+    - Two paused WeatherOrb V1 watchdog monitors have no sender any more (line 621). (second reader: confirmed)
+  what: |-
+    uptime-kuma/monitors.yaml, uptime-kuma/AGENTS.md, .claude/rules/uptime-kuma-monitors.md, tests/test_uptime_kuma_sync_guard.py.
+  change: |-
+    - maxretries 0 on Restic Check Weekly, Restic Read Check, Restic Restore Drill and MacMini Secret Seed; the daily ones stay at 1. Update the exception list in both documents.
+    - Push monitors under VPS > Infra for the mail-gateway backup and the drawing-object copy (interval 90000). Store both push URLs in the 1Password items of vps, never in git.
+    - HTTP monitors for the three sites in Websites.
+    - The two "- Uptime" monitors become type keyword on the status field, after reading one real answer.
+    - Remove the two V1 monitors, their comments and the loop in the test; correct comments that say 0 where the value is 1.
+  acceptance: |-
+    - uk-dry-run lists exactly five creates and two orphans; the orphans are deleted by name after the sync.
+    - `make check` and make verify pass.
+  decided: |-
+    - The Home Line watchdog keeps its value: an earlier commit chose it on purpose: the sweep's.
+  not: |-
+    The sender side in vps (sw-vps-backup-truth).

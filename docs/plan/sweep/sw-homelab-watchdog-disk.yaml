@@ -1,0 +1,24 @@
+title: "A disk that comes back brings its containers back, and a recovery does not kill a backup"
+kind: chore
+prio: 20
+after: [sw-homelab-watchdog-offline]
+facts:
+  why: |-
+    - A plain remount only mounts (scripts/homelab_watchdog.sh:546). When Docker already ran without the disk, the file services keep the empty directory they started on, and containers that bind subfolders stay down.
+    - Deploy targets refuse while restic runs; the watchdog's Docker restart, cleanup and reboot do not (scripts/homelab_watchdog.sh:1178).
+    - No test runs a mount, reopen, restart-guard, reboot-limit or flagged branch: the decision test stubs the mount check (tests/test_watchdog_decisions.sh:40).
+    - The branch at scripts/homelab_watchdog.sh:1303 cannot be reached, and check_manual_intervention_flag (line 1139) has no caller. Under cron each log line lands twice (line 129). (second reader: confirmed)
+  what: |-
+    scripts/homelab_watchdog.sh, tests/test_watchdog_decisions.sh, docs/watchdog-behaviors.md, docs/backups.md.
+  change: |-
+    - After a successful plain mount with Docker already up: restart or start only the services that bind the disk, not Docker; leave the backup container alone while restic runs.
+    - Before a Docker restart, cleanup or reboot: hold while restic runs, for a bounded number of runs, then go on.
+    - Delete the two dead parts; name a missing fstab entry as such.
+    - log() uses tee only on a terminal.
+  acceptance: |-
+    - Stubbed tests for: remount with Docker up, reopen return codes, restart guard, reboot limit, flagged branch, the restic hold and its end.
+    - `make check` passes. No test on the live disk.
+  decided: |-
+    - The immutable guard on the empty mountpoint stays: the sweep's.
+  not: |-
+    The disk reopen path itself.

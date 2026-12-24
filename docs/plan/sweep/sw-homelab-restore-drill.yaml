@@ -1,0 +1,25 @@
+title: "The restore drill fails on an empty source and checks the newest database dump"
+kind: chore
+prio: 20
+after: [sw-homelab-watchdog-disk]
+facts:
+  why: |-
+    - The drill samples three files per source it happens to find and wants ten in total (scripts/restic-restore-check.sh:33). A source folder that became empty passes the nightly push and the drill.
+    - The one dump it verifies is the final dump of a retired service (scripts/restic-restore-check.sh:37), not the nightly dump of the live databases.
+    - The excludes for build, dist, target and .cache apply in every source (restic-excludes.txt:26), so documents in a folder of that name are left out.
+    - One odd file name stops the archive sealing for good, unseen (scripts/weatherorb-archive-seal.sh:37). (second reader: confirmed)
+  what: |-
+    scripts/restic-restore-check.sh, restic-excludes.txt, scripts/weatherorb-archive-seal.sh, docs/backups.md, docs/decisions.md, tests (a suite for the drill).
+  change: |-
+    - Compare the mounted sources with the snapshot: each mount point needs at least one file, else fail and name it.
+    - Restore the newest complete nightly dump folder and check its SHA256SUMS; fail when none exists or it is over 48 h older than the snapshot.
+    - Anchor the four build excludes to the development source. Leave node_modules, *.incomplete and *-journal.
+    - Seal the good files first, then exit non-zero.
+    - Write into docs/backups.md: how to bring back hidden object versions, and the rewire steps after a loss of the monitor data.
+  acceptance: |-
+    - Tests with a stub restic: missing source, old dump, broken checksum each exit non-zero and push down.
+    - The first drill after deploy passes and names every source. The size the anchored excludes add is in the Issue before the merge.
+  decided: |-
+    - Retired final dump: no longer checked, still kept: the sweep's.
+  not: |-
+    Key rights, lifecycle rules, new sources (owner).
