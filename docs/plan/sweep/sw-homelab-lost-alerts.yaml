@@ -11,10 +11,11 @@ facts:
   change: |-
     - A default in hours, `resend_hours: 6`, in settings.defaults. sync.py turns it into Kuma's resendInterval, which counts beats: hours divided by the monitor's interval, rounded up, at least 1.
     - Watchers get 0: they also page the owner directly. Groups have no provider and get 0. A resend_interval set on a monitor wins.
+    - An existing DB monitor returns early in process_monitor (SKIP-DB) and never reaches build_monitor_params: converge resendInterval there too, computed from the live interval. Add it to that branch's edit and dry-run line only when it differs (a missing live value is 0), so the notifications-only case in test_alert_routing stays.
     - Correct the comment at monitors.yaml:337: it alerts through the door, not ntfy.
     - docs/ntfy.md says that a missed alert comes again after at most six hours or one interval, whichever is longer.
   acceptance: |-
-    - Tests: interval 60 gives 360, 250 gives 87, 172800 gives 1; a watcher and a group give 0; an own value wins.
+    - Tests: interval 60 gives 360, 250 gives 87, 172800 gives 1; a watcher and a group give 0; an own value wins; an existing DB monitor with 0 is edited to the computed value.
     - uk-dry-run shows changes of resendInterval only; after the sync a second dry run shows none. `make check` and make verify pass.
   decided: |-
     - Six hours: the factory counts a repeat on the open Issue, so it files no second one: the sweep's.
