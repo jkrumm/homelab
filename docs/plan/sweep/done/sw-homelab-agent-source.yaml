@@ -8,6 +8,8 @@ paths:
   - "docker-compose.yml"
   - "docs/host-agent.md"
   - "docs/repository-structure.md"
+issue: 11021
+outcome: done
 facts:
   why: |-
     The agent on the VPS got a patch that repeats a send the Cloudflare route answered with a 5xx. This copy of the build has the same manifest and the same route and lacks the patch, so such an answer drops the samples. No loss was measured here.
