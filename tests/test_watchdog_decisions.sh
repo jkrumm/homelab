@@ -50,6 +50,7 @@ check_docker_health() { [[ "${DOCKER_OK:-1}" == 1 ]]; }
 docker() { rec "docker:$*"; }
 systemctl() { :; }
 timeout() { shift; "$@"; }
+restic_running() { [[ "${RESTIC:-0}" == 1 ]]; }
 curl() {
   # The push URL holds a token, so it must arrive in a config file and never in argv
   while (($#)); do
@@ -106,6 +107,54 @@ DOCKER_OK=0 expect "docker down state 2 (after an internet loss) restarts docker
 # Internet down: NIC rung at 2, reboot at 3 (unchanged)
 INTERNET=0 expect "internet down state 2 restarts the NIC" 2 nic -- reboot cleanup
 INTERNET=0 expect "internet down state 3 reboots" 3 reboot -- cleanup
+
+# Every return code of the HDD repair: what is flagged, what climbs, what only holds. Never
+# the reboot.
+check_mount_integrity() { return 1; }
+attempt_mount_recovery() { rec mount_recovery; return "$MOUNT_RC"; }
+hdd_fstab_device() { echo /dev/mapper/test; }
+mount_case() { # mount_case <rc> <state-in> <state-out> <flagged 0|1>
+  rm -f "$MANUAL_INTERVENTION_FLAG"
+  MOUNT_RC="$1" expect "mount repair rc $1 at state $2 touches no Docker or host" "$2" \
+    mount_recovery -- reboot cleanup docker_restart nic
+  local flagged=0
+  [[ -f "$MANUAL_INTERVENTION_FLAG" ]] && flagged=1
+  [[ "$STATE" == "$3" && "$flagged" == "$4" ]] ||
+    { echo "FAIL: mount rc $1 at state $2 left state $STATE flagged=$flagged, want $3 $4"; fail=1; }
+}
+mount_case 0 2 0 0
+mount_case 1 0 0 1
+mount_case 2 0 0 1
+mount_case 3 1 1 0
+mount_case 4 0 0 1
+mount_case 5 0 1 0
+mount_case 5 1 2 0
+mount_case 5 2 2 1
+rm -f "$MANUAL_INTERVENTION_FLAG"
+check_mount_integrity() { return 0; }
+
+# restic running: every step that would kill it waits, the state stays as it was
+hold_case() { # hold_case <name> <state>
+  rm -f "$BACKUP_HOLD_FILE"
+  RESTIC=1 expect "$1 is held for restic" "$2" -- docker_restart cleanup reboot "state=3" "state=4"
+  [[ "$STATE" == "$2" ]] || { echo "FAIL: $1 held left state $STATE, want $2"; fail=1; }
+}
+DOCKER_OK=0 hold_case "docker restart" 0
+DOCKER_OK=0 hold_case "deep cleanup" 3
+DOCKER_OK=0 hold_case "reboot after docker" 4
+INTERNAL=0 hold_case "internal-only restart" 0
+INTERNAL=0 hold_case "internal-only cleanup" 2
+INTERNAL=0 hold_case "internal-only reboot" 4
+INTERNET=0 hold_case "network reboot" 3
+INTERNAL=0 EXTERNAL=0 DOCKER_OK=0 hold_case "multi-system reboot" 3
+
+rm -f "$BACKUP_HOLD_FILE"
+for ((i = 1; i <= BACKUP_HOLD_MAX_RUNS; i++)); do
+  RESTIC=1 DOCKER_OK=0 expect "hold run $i of $BACKUP_HOLD_MAX_RUNS" 0 -- docker_restart
+done
+RESTIC=1 DOCKER_OK=0 expect "the hold ends and the step runs" 0 docker_restart
+DOCKER_OK=0 expect "an idle restic holds nothing" 0 docker_restart
+[[ ! -e "$BACKUP_HOLD_FILE" ]] || { echo "FAIL: hold counter survived an idle restic"; fail=1; }
 
 # Internal monitor: maintenance and incidents are informational, an invalid response is down
 KUMA_OK='{"config":{},"incidents":[{"id":1}],"maintenanceList":[{"id":2}]}'
@@ -200,8 +249,10 @@ systemctl() {
   call "systemctl $*"
 }
 docker() {
+  if [[ "$1" == exec ]]; then is restic 1; return; fi
+  if [[ "$1" == inspect ]]; then cat "$W/containers"; return; fi
   if [[ "$1" == ps ]]; then
-    if [[ "$2" == -q ]]; then echo c0ffee; elif is docker 1; then echo "${3#name=}"; fi
+    if [[ "$2" == -q || "$2" == -aq ]]; then echo c0ffee; elif is docker 1; then echo "${3#name=}"; fi
     return 0
   fi
   call "docker $*"
@@ -228,6 +279,24 @@ curl() {
   esac
 }
 
+# The real HDD functions, for the runs that start with `use_real`
+REAL="$(declare -f attempt_mount_recovery hdd_start_docker_if_safe docker_restart_allowed)"
+use_real() { eval "$REAL"; }
+mountpoint() { is disk 1; }
+lsusb() { echo "2109:0715 VIA Labs SATA"; }
+mount() { call "mount $*"; is mountable 1 && echo 1 > "$W/disk"; }
+umount() { call "umount $*"; }
+hdd_mapping_stale() { return 1; }
+hdd_luks_device() { echo /dev/luks-test; }
+hdd_luks_present() { return 0; }
+cryptsetup() { [[ "$1" == isLuks ]] || call "cryptsetup $*"; }
+cryptdisks_start() { call "cryptdisks_start $*"; }
+e2fsck() { return "$(cat "$W/fsck")"; }
+smartctl() { :; }
+lsblk() { echo sdz; }
+chattr() { call "chattr $*"; }
+lsattr() { if is immutable 1; then echo "----i---- x"; else echo "--------- x"; fi; }
+
 check_mount_integrity() { is disk 1; }
 attempt_mount_recovery() { call mount_recovery; return 5; }
 hdd_start_docker_if_safe() { :; }
@@ -241,14 +310,16 @@ CHILD
 world() { local kv; for kv in "$@"; do echo "${kv#*=}" > "$W/${kv%%=*}"; done; }
 fresh() {
   rm -rf "${WATCHDOG_STATE_DIR:?}"/*
-  world op=1 disk=1 docker=1 internet=1 external=1 tailscale=1
+  world op=1 disk=1 docker=1 internet=1 external=1 tailscale=1 restic=0 mountable=1 fsck=0 immutable=1
+  : > "$W/containers"
 }
+echo "/dev/null /mnt/hdd ext4 noauto 0 2" > "$TMP/fstab"
 RC=0
 # One watchdog run (or one function of it); what it did is in calls, log, argv and slept
 run() {
   rm -f "$W/calls" "$W/log" "$W/argv" "$W/slept"
   touch "$W/calls" "$W/log" "$W/argv" "$W/slept"
-  W="$W" WATCHDOG_HWMON_ROOT="$TMP/no-hwmon" bash "$TMP/child.sh" "${@:-main}" >/dev/null 2>"$W/stderr"
+  W="$W" WATCHDOG_HWMON_ROOT="$TMP/no-hwmon" WATCHDOG_FSTAB="$TMP/fstab" WATCHDOG_LOG_FILE="$TMP/watchdog.log" bash "$TMP/child.sh" "${@:-main}" >/dev/null 2>"$W/stderr"
   RC=$?
 }
 state_is() { [[ "$(cat "$WATCHDOG_STATE_DIR/state" 2>/dev/null || echo 0)" == "$1" ]]; }
@@ -365,5 +436,85 @@ fresh; world external=0 docker=0; verify
 check "verify: Docker down fails" test "$RC" = 1
 check "verify: Docker down asks no external monitor" not called external_check
 check "verify: Docker down is quick ($(slept) s)" test "$(slept)" -lt 300
+
+# A plain remount with Docker running: only the containers with a mount on the HDD
+containers() {
+  cat > "$W/containers" <<'LIST'
+/samba|unless-stopped|/mnt/hdd
+/karakeep|unless-stopped|/var/lib/docker/volumes/x|/mnt/hdd/karakeep/data
+/jellyfin-like|always|/mnt/hdd/Filme/Movies
+/restic-backup|unless-stopped|/mnt/hdd/backups|/home/jkrumm/ssd
+/torrent-like|no|/mnt/hdd/transmission
+/caddy|unless-stopped|/home/jkrumm/homelab/Caddyfile
+/lookalike|unless-stopped|/mnt/hddx/data
+LIST
+}
+remount() { run eval 'use_real; load_credentials; attempt_mount_recovery'; }
+restarted() { grep -x 'docker restart .*' "$W/calls" | awk '{print $3}' | paste -sd, -; }
+fresh; containers; world disk=0; remount
+check "remount, Docker up: succeeds" test "$RC" = 0
+check "remount restarts exactly the HDD containers" test "$(restarted)" = "samba,karakeep,jellyfin-like,restic-backup"
+check "remount leaves Docker running" not grep -qE 'systemctl (stop|restart|start) docker' "$W/calls"
+check "remount runs no compose up" not called "compose up"
+
+# restic running during the remount: the backup container waits for a later run
+fresh; containers; world disk=0 restic=1; remount
+check "remount during restic: backup container left alone" test "$(restarted)" = "samba,karakeep,jellyfin-like"
+check "remount during restic: restart noted" test -e "$WATCHDOG_STATE_DIR/backup_restart_pending"
+run
+check "restic still running: no restart" not called "docker restart restic-backup"
+world restic=0; run
+check "restic done: backup container restarted" called "docker restart restic-backup"
+check "restic done: note cleared" test ! -e "$WATCHDOG_STATE_DIR/backup_restart_pending"
+
+# Return codes of the real reopen (mount fails, so the remount falls through to it)
+reopen() { run eval 'use_real; load_credentials; reopen_encrypted_hdd'; }
+fresh; world disk=0; reopen
+check "reopen healed: rc 0" test "$RC" = 0
+fresh; world disk=0 fsck=4; reopen
+check "reopen, fsck refuses: rc 2" test "$RC" = 2
+check "reopen, fsck refuses: marker set" test -e "$WATCHDOG_STATE_DIR/hdd_fsck_needs_human"
+fresh; world disk=0; date +%s > "$WATCHDOG_STATE_DIR/hdd_reopen_attempted"; reopen
+check "reopen in cooldown: rc 3" test "$RC" = 3
+fresh; world disk=0 mountable=0 immutable=0; run eval 'use_real; load_credentials; hdd_safe_for_docker() { return 1; }; systemctl() { [[ "$1" != is-active ]]; }; reopen_encrypted_hdd'
+check "reopen with an unsafe mountpoint: rc 4" test "$RC" = 4
+fresh; world disk=0 mountable=0; reopen
+check "reopen, mount fails: rc 5" test "$RC" = 5
+
+# Restart guard: an unlocked bare mountpoint refuses the restart and flags
+guard() { run eval 'use_real; load_credentials; docker_restart_allowed'; }
+fresh; guard
+check "guard: a mounted disk allows the restart" test "$RC" = 0
+fresh; world disk=0 immutable=1; guard
+check "guard: an immutable empty mountpoint allows it" test "$RC" = 0
+fresh; world disk=0 immutable=0; guard
+check "guard: an unlockable mountpoint refuses" test "$RC" = 1
+check "guard: refusal flags" test -e "$WATCHDOG_STATE_DIR/manual_intervention_required"
+
+# Reboot limit
+today="$(date +%Y-%m-%d)"
+fresh; echo "$today:2" > "$WATCHDOG_STATE_DIR/reboot_tracker"; run eval 'load_credentials; reboot_system'
+check "under the limit: reboots" called reboot
+fresh; echo "$today:3" > "$WATCHDOG_STATE_DIR/reboot_tracker"; run eval 'load_credentials; reboot_system'
+check "at the limit: no reboot" not called reboot
+check "at the limit: flagged" test -e "$WATCHDOG_STATE_DIR/manual_intervention_required"
+
+# Flagged branch
+flag="$WATCHDOG_STATE_DIR/manual_intervention_required"
+fresh; touch "$flag"; run
+check "flagged and healthy: cleared" test ! -e "$flag"
+fresh; touch "$flag"; world docker=0; run
+check "flagged and unhealthy: stays" test -e "$flag"
+check "flagged and unhealthy: no repair of Docker" not grep -qE 'systemctl (stop|restart) docker' "$W/calls"
+check "flagged and unhealthy: heartbeat" called heartbeat
+fresh; containers; touch "$flag"; world disk=0; run eval 'use_real; main'
+check "flagged, disk back: cleared" test ! -e "$flag"
+check "flagged, disk back: HDD containers restarted" called "docker restart samba"
+
+# A held step in a whole run: nothing restarts, the state stays
+fresh; world docker=0 restic=1; echo 3 > "$WATCHDOG_STATE_DIR/state"; run
+check "held cleanup: run ends" ended
+check "held cleanup: Docker untouched" not grep -qE 'systemctl (stop|restart) docker' "$W/calls"
+check "held cleanup: state stays 3" state_is 3
 
 exit "$fail"

@@ -14,7 +14,7 @@ readonly SCRIPT_NAME="homelab_watchdog"
 readonly LOCK_FILE="/var/run/${SCRIPT_NAME}.lock"
 readonly STATE_DIR="${WATCHDOG_STATE_DIR:-/var/lib/${SCRIPT_NAME}}"  # override: tests only
 readonly STATE_FILE="${STATE_DIR}/state"
-readonly LOG_FILE="/var/log/${SCRIPT_NAME}.log"
+readonly LOG_FILE="${WATCHDOG_LOG_FILE:-/var/log/${SCRIPT_NAME}.log}"  # override: tests only
 readonly QUEUE_FILE="${STATE_DIR}/notification_queue"
 readonly ENV_TPL="/home/jkrumm/homelab/.env.tpl"
 
@@ -62,6 +62,13 @@ readonly HDD_REOPEN_STAMP="${STATE_DIR}/hdd_reopen_attempted"
 readonly HDD_REOPEN_COOLDOWN=3600
 # Set when e2fsck -p refuses; blocks every automatic mount/reopen until a human clears it
 readonly HDD_FSCK_MARKER="${STATE_DIR}/hdd_fsck_needs_human"
+readonly FSTAB="${WATCHDOG_FSTAB:-/etc/fstab}"  # override: tests only
+# A Docker restart, cleanup or reboot waits this many runs for a running restic, then goes on
+readonly BACKUP_CONTAINER="restic-backup"
+readonly BACKUP_HOLD_FILE="${STATE_DIR}/backup_hold_runs"
+readonly BACKUP_HOLD_MAX_RUNS=6
+# Set when a remount found restic running: the backup container still holds the empty mounts
+readonly BACKUP_RESTART_PENDING_FILE="${STATE_DIR}/backup_restart_pending"
 # CPU package temperature, with hysteresis (a plain threshold pages on every 0.5 °C
 # move around 90). One sample per run; the mean of the last THERMAL_SAMPLES (30 min at the
 # 10-min cron) raises one alert at >= THERMAL_HOT_MC and one recovery at < THERMAL_CLEAR_MC.
@@ -84,7 +91,7 @@ init_runtime() {
     # Locking mechanism - prevents simultaneous execution
     exec 200>"$LOCK_FILE"
     if ! flock -n 200; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') Script already running, exiting" | tee -a "$LOG_FILE"
+        log "Script already running, exiting"
         exit 1
     fi
 
@@ -147,8 +154,13 @@ can_report() {
 # --------------------------------------------------
 # Utility functions
 # --------------------------------------------------
+# stdout only on a terminal: cron redirects it into LOG_FILE, which would double every line
 log() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') $1" | tee -a "$LOG_FILE"
+    if [[ -t 1 ]]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') $1" | tee -a "$LOG_FILE"
+    else
+        echo "$(date '+%Y-%m-%d %H:%M:%S') $1" >> "$LOG_FILE"
+    fi
 }
 
 log_quiet() {
@@ -539,10 +551,10 @@ attempt_mount_recovery() {
 
     # Get device info from /etc/fstab
     local mount_device
-    mount_device=$(grep -E "\\s${HDD_MOUNT_POINT}\\s" /etc/fstab | awk '{print $1}')
+    mount_device=$(hdd_fstab_device)
 
     if [[ -z "$mount_device" ]]; then
-        log "⚠️ Could not find mount device in /etc/fstab for $HDD_MOUNT_POINT"
+        log "⚠️ No /etc/fstab entry for $HDD_MOUNT_POINT"
         return 1
     fi
 
@@ -591,10 +603,15 @@ attempt_mount_recovery() {
 
             # Verify mount is actually working
             if check_mount_integrity "false"; then
-                # An interrupted reopen may have left Docker stopped
-                hdd_start_docker_if_safe || true
                 log "✅ Mount recovery successful!"
                 notify "🔧 Mount Recovered" "Successfully remounted $HDD_MOUNT_POINT"
+                # A running Docker's containers still see the empty directory they started
+                # on; a stopped one (interrupted reopen) starts them on the disk anyway
+                if systemctl is-active --quiet docker.service; then
+                    hdd_reattach_containers
+                else
+                    hdd_start_docker_if_safe || true
+                fi
                 return 0
             else
                 log "Mount appears present but failed integrity check"
@@ -616,12 +633,96 @@ attempt_mount_recovery() {
     reopen_encrypted_hdd
 }
 
+hdd_fstab_device() {
+    awk -v m="$HDD_MOUNT_POINT" '$1 !~ /^#/ && $2 == m {print $1; exit}' "$FSTAB"
+}
+
+# Restart (or start) every container with a mount on the HDD, whichever compose project it
+# is from. Restart policy "no" is the VPN stack, which only vpn-cycle.sh may start. Never
+# compose up and never Docker itself: the other containers keep running.
+hdd_reattach_containers() {
+    local ids listing line name policy sources failed=""
+    ids=$(docker ps -aq) || ids=""
+    # shellcheck disable=SC2086  # one argument per container id
+    listing=$([[ -z "$ids" ]] || docker inspect -f '{{.Name}}|{{.HostConfig.RestartPolicy.Name}}{{range .Mounts}}|{{.Source}}{{end}}' $ids) || true
+    if [[ -z "$listing" ]]; then
+        log "⚠️ Could not list containers - none restarted after the remount"
+        notify "⚠️ Containers Not Restarted" "The HDD is back, but Docker listed no containers: restart the ones with HDD mounts by hand"
+    fi
+
+    while IFS= read -r line; do
+        IFS='|' read -r name policy sources <<<"$line"
+        name="${name#/}"
+        [[ "|$sources|" == *"|$HDD_MOUNT_POINT|"* || "|$sources" == *"|$HDD_MOUNT_POINT/"* ]] || continue
+        [[ -n "$policy" && "$policy" != "no" ]] || continue
+        if [[ "$name" == "$BACKUP_CONTAINER" ]] && restic_running; then
+            touch "$BACKUP_RESTART_PENDING_FILE"
+            log "restic is running - $name is restarted once it is done"
+            continue
+        fi
+        log "Restarting $name (mounts $HDD_MOUNT_POINT)"
+        docker restart "$name" >> "$LOG_FILE" 2>&1 || failed+=" $name"
+    done <<<"$listing"
+
+    if [[ -n "$failed" ]]; then
+        log "⚠️ Could not restart:$failed"
+        notify "⚠️ Containers Not Restarted" "After the remount these did not restart:$failed"
+    fi
+    restore_vpn_stack
+}
+
+# Any restic process in the backup container: backup, check or restore drill
+restic_running() {
+    timeout "$HEALTH_CHECK_TIMEOUT" docker exec "$BACKUP_CONTAINER" pgrep -x restic >/dev/null 2>&1
+}
+
+restart_pending_backup_container() {
+    [[ -f "$BACKUP_RESTART_PENDING_FILE" ]] || return 0
+    check_mount_integrity "false" || return 0
+    if restic_running; then
+        log "restic still running - $BACKUP_CONTAINER restart stays pending"
+        return 0
+    fi
+    if docker restart "$BACKUP_CONTAINER" >> "$LOG_FILE" 2>&1; then
+        rm -f "$BACKUP_RESTART_PENDING_FILE"
+        log "Restarted $BACKUP_CONTAINER, which still held the mounts from before the remount"
+    else
+        log "⚠️ Could not restart $BACKUP_CONTAINER - trying again next run"
+    fi
+}
+
+# True when a step that would kill a running restic (Docker restart, cleanup, reboot) has to
+# wait. A held step is not a failed one: the caller leaves the escalation state alone.
+backup_hold() {
+    local step="$1" runs
+    if ! restic_running; then
+        rm -f "$BACKUP_HOLD_FILE"
+        return 1
+    fi
+    runs=$(cat "$BACKUP_HOLD_FILE" 2>/dev/null || echo 0)
+    [[ "$runs" =~ ^[0-9]+$ ]] || runs=0
+    if ((runs >= BACKUP_HOLD_MAX_RUNS)); then
+        log "restic still running after $runs held runs - going on with the $step"
+        return 1
+    fi
+    echo "$((runs + 1))" > "$BACKUP_HOLD_FILE"
+    if ((runs == 0)); then
+        notify "⏸️ Recovery Held" "restic is running: the $step waits for it, at most $BACKUP_HOLD_MAX_RUNS runs"
+    fi
+    log "Holding the $step for restic (run $((runs + 1))/$BACKUP_HOLD_MAX_RUNS)"
+    return 0
+}
+
 # The LUKS partition behind the HDD mapper, resolved from /etc/crypttab (UUID=…).
 hdd_luks_device() {
     local spec
     spec=$(awk -v n="$HDD_MAPPER_NAME" '$1 == n {print $2}' /etc/crypttab)
     [[ "$spec" == UUID=* ]] && spec="/dev/disk/by-uuid/${spec#UUID=}"
     readlink -f "$spec" 2>/dev/null || true
+}
+
+hdd_luks_present() {
+    [[ -b "$1" ]]
 }
 
 # True when the mapper no longer sits on the LUKS partition. A USB re-enumeration
@@ -685,7 +786,7 @@ reopen_encrypted_hdd() {
         return 2
     fi
     luks=$(hdd_luks_device)
-    if [[ ! -b "$luks" ]]; then
+    if ! hdd_luks_present "$luks"; then
         log "❌ LUKS partition from /etc/crypttab is not present — cannot reopen"
         return 5
     fi
@@ -890,18 +991,18 @@ restore_vpn_stack() {
         return 0
     fi
 
-    log "Restoring homelab-private VPN stack after Docker restart..."
-    notify "🔄 VPN Restore" "Docker was restarted — restoring VPN stack via vpn-cycle.sh"
+    log "Restoring homelab-private VPN stack..."
+    notify "🔄 VPN Restore" "Restoring the VPN stack via vpn-cycle.sh"
 
     # vpn-cycle.sh sources lib.sh which sets $DC="op run ... docker compose"
     # — no outer op wrapper needed (avoids double-wrapping + latency)
     if timeout 300 bash "$HOMELAB_PRIVATE_VPN_CYCLE"; then
         log "✅ VPN stack restored successfully"
-        notify "✅ VPN Restored" "homelab-private VPN stack back online after Docker restart"
+        notify "✅ VPN Restored" "homelab-private VPN stack back online"
     else
         local exit_code=$?
         log "⚠️ VPN stack restore failed (exit $exit_code) — vpn-watchdog will handle recovery"
-        notify "⚠️ VPN Restore Failed" "vpn-cycle.sh failed after Docker restart — vpn-watchdog will retry"
+        notify "⚠️ VPN Restore Failed" "vpn-cycle.sh failed — vpn-watchdog will retry"
     fi
 }
 
@@ -1186,16 +1287,6 @@ remind_manual_intervention() {
     notify "⚠️ Still Unhealthy" "Manual intervention still required (reminder every $((MANUAL_REMINDER_INTERVAL / 3600))h)"
 }
 
-check_manual_intervention_flag() {
-    if [[ -f "$MANUAL_INTERVENTION_FLAG" ]]; then
-        log "🚨 Manual intervention flag detected - automatic recovery suspended"
-        log "Remove $MANUAL_INTERVENTION_FLAG to resume automatic recovery"
-        notify "⚠️ Recovery Suspended" "Manual intervention required. Remove flag file to resume: $MANUAL_INTERVENTION_FLAG"
-        return 1
-    fi
-    return 0
-}
-
 reboot_system() {
     if ! have_credentials; then
         log "🛑 No credentials - reboot is off"
@@ -1261,50 +1352,49 @@ analyze_failure_and_recover() {
     log "Re-checking failed systems to confirm recovery is needed..."
     sleep 2  # Brief pause before re-check
 
-    # Re-run checks to confirm failure (Tailscale excluded - handled independently in perform_health_checks)
-    local internet_ok_recheck=false
-    local external_ok_recheck=false
-    local internal_ok_recheck=false
-    local docker_ok_recheck=false
-    local mount_ok_recheck=false
+    # Re-run checks to confirm failure (Tailscale excluded - handled independently in
+    # perform_health_checks). The diagnosis below uses these results.
+    local internet_ok=false
+    local external_ok=false
+    local internal_ok=false
+    local docker_ok=false
+    local mount_ok=false
 
     # The mount is re-checked too: without it a mount-only failure (HDD gone, every
     # other check green) always read as "resolved itself" and sent a healthy heartbeat.
     if check_mount_integrity "false"; then
-        mount_ok_recheck=true
+        mount_ok=true
     fi
 
     if check_internet_connectivity "false"; then
-        internet_ok_recheck=true
+        internet_ok=true
     fi
 
     if check_external_monitor "false" "false"; then
-        external_ok_recheck=true
+        external_ok=true
     fi
 
     if check_internal_monitor "false"; then
-        internal_ok_recheck=true
+        internal_ok=true
     fi
 
     if check_docker_health "false"; then
-        docker_ok_recheck=true
+        docker_ok=true
     fi
 
     # If everything is now healthy, the issue resolved itself
-    if $mount_ok_recheck && $internet_ok_recheck && $external_ok_recheck && $internal_ok_recheck && $docker_ok_recheck; then
+    if $mount_ok && $internet_ok && $external_ok && $internal_ok && $docker_ok; then
         log "✅ Re-check shows all systems healthy - issue resolved itself"
         log "No recovery action needed"
         set_state 0
         return 0
     fi
 
-    log "Re-check confirmed failures: Mount=$mount_ok_recheck, Internet=$internet_ok_recheck, External=$external_ok_recheck, Internal=$internal_ok_recheck, Docker=$docker_ok_recheck"
+    log "Re-check confirmed failures: Mount=$mount_ok, Internet=$internet_ok, External=$external_ok, Internal=$internal_ok, Docker=$docker_ok"
     log "Proceeding with recovery actions..."
 
     # Check mount integrity first - if this fails, try to recover it
-    local mount_ok=true
-    if ! check_mount_integrity "false"; then
-        mount_ok=false
+    if ! $mount_ok; then
         log "🔍 DIAGNOSIS: Critical mount failure detected"
 
         # Try to recover the mount first
@@ -1344,98 +1434,21 @@ analyze_failure_and_recover() {
             return 1
         fi
 
-        # Mount recovery failed - check why it failed
-        # If HDD is physically disconnected or not unlocked, don't escalate aggressively
-        local mount_device
-        mount_device=$(grep -E "\\s${HDD_MOUNT_POINT}\\s" /etc/fstab | awk '{print $1}')
-
-        if ! lsusb | grep -E "VLI|VIA Labs.*SATA|2109:0715" > /dev/null; then
-            # USB device not connected - this is a hardware issue, not software
+        # Only 1 is left, and nothing on this host fixes it: no /etc/fstab entry, or the
+        # adapter is gone
+        if [[ -z "$(hdd_fstab_device)" ]]; then
+            log "🔍 DIAGNOSIS: no /etc/fstab entry for $HDD_MOUNT_POINT"
+            notify "🚨 Manual Intervention Required" "/etc/fstab has no entry for $HDD_MOUNT_POINT, so nothing can mount the HDD. Restore the line."
+        else
             log "🔍 DIAGNOSIS: HDD physically disconnected - requires manual intervention"
             notify "💿 Manual Intervention" "External HDD is not connected. This requires physical access to reconnect the drive."
-            # Don't escalate - just wait for manual fix
-            set_manual_intervention
-            return 1
-        elif [[ ! -e "$mount_device" ]]; then
-            # USB connected but partition not unlocked - encryption issue
-            log "🔍 DIAGNOSIS: Encryption issue - partition not unlocked"
-            notify "🔐 Manual Intervention" "HDD encryption issue - partition not unlocked. May need manual cryptsetup."
-            # Don't escalate - encryption issues need manual intervention
-            set_manual_intervention
-            return 1
-        else
-            # Device exists but mount fails - this could be I/O error or filesystem corruption
-            log "🔍 DIAGNOSIS: Mount failure despite device being present"
-
-            # Check for I/O errors in dmesg (indicates unstable USB or failing drive)
-            if dmesg | tail -50 | grep -i "I/O error\|usb.*disconnect" > /dev/null; then
-                log "⚠️ Detected I/O errors or USB instability in kernel log"
-                log "This suggests hardware issues (bad USB cable, failing drive, or power issues)"
-
-                case "$current_state" in
-                    0|1)
-                        # Log only: ntfy hears about it once, when the flag is set
-                        log "Escalating cautiously - waiting for USB to stabilize (attempt $((current_state + 1))/3)"
-                        set_state $((current_state + 1))
-                        return 1
-                        ;;
-                    2)
-                        log "Persistent hardware issues - requiring manual intervention"
-                        notify "🚨 Manual Intervention Required" "Persistent HDD hardware issues detected. Check USB cable, power supply, and drive health."
-                        set_manual_intervention
-                        return 1
-                        ;;
-                esac
-            else
-                # No obvious hardware issue - try normal escalation
-                case "$current_state" in
-                    0|1|2)
-                        log "Mount recovery failed - escalating (state: $current_state → $((current_state + 1)))"
-                        notify "⚠️ Mount Recovery Failed" "Cannot remount storage - escalating recovery (attempt $((current_state + 1)))"
-                        set_state $((current_state + 1))
-                        return 1
-                        ;;
-                    *)
-                        if ! have_credentials; then
-                            hold_without_credentials
-                            return 1
-                        fi
-                        log "🔍 DIAGNOSIS: Persistent mount failure - system reboot required"
-                        notify "🚨 CRITICAL MOUNT FAILURE" "Storage persistently inaccessible - system reboot initiated"
-                        reboot_system
-                        return 1
-                        ;;
-                esac
-            fi
         fi
+        set_manual_intervention
+        return 1
     fi
-
-    # Re-check specific failed components only
-    local internet_ok=false
-    local external_ok=false
-    local internal_ok=false
-    local docker_ok=false
-
-    if check_internet_connectivity "false"; then
-        internet_ok=true
-    fi
-
-    if check_external_monitor "false" "false"; then  # wait_for_recovery=false, verbose=false
-        external_ok=true
-    fi
-
-    if check_internal_monitor "false"; then  # verbose=false
-        internal_ok=true
-    fi
-
-    if check_docker_health "false"; then  # verbose=false
-        docker_ok=true
-    fi
-
-    log "Failure analysis: Internet=$internet_ok, External=$external_ok, Internal=$internal_ok, Docker=$docker_ok"
 
     local box_ok=false
-    if $mount_ok && $internet_ok && $internal_ok && $docker_ok; then
+    if $internet_ok && $internal_ok && $docker_ok; then
         box_ok=true
     fi
 
@@ -1451,6 +1464,7 @@ analyze_failure_and_recover() {
         if ! $external_ok && ! $internal_ok && ! $docker_ok; then
             log "🔍 DIAGNOSIS: Persistent multi-system failure after escalation - system reboot recommended"
             log "RECOVERY ACTION: System reboot (multiple recovery attempts failed)"
+            backup_hold "reboot" && return 1
             notify "🚨 PERSISTENT FAILURE" "Multiple systems failing after recovery attempts - system reboot"
             reboot_system
             return 1
@@ -1490,6 +1504,7 @@ analyze_failure_and_recover() {
                 fi
                 ;;
             *)
+                backup_hold "reboot" && return 1
                 log "RECOVERY ACTION: System reboot (network recovery exhausted)"
                 notify "🚨 Network Critical" "Persistent internet failure - system reboot"
                 reboot_system
@@ -1502,6 +1517,7 @@ analyze_failure_and_recover() {
 
         case "$current_state" in
             0|1|2)  # 2 is where an internet loss leaves the state
+                backup_hold "Docker restart" && return 1
                 log "RECOVERY ACTION: Restarting Docker services"
                 notify "🐳 Docker Issue" "Containers down - restarting Docker services"
 
@@ -1515,6 +1531,7 @@ analyze_failure_and_recover() {
                 fi
                 ;;
             3)
+                backup_hold "deep cleanup" && return 1
                 log "RECOVERY ACTION: Aggressive Docker cleanup"
                 notify "🔄 Deep Docker Cleanup" "Standard restart failed - performing deep cleanup"
 
@@ -1528,6 +1545,7 @@ analyze_failure_and_recover() {
                 fi
                 ;;
             *)
+                backup_hold "reboot" && return 1
                 log "RECOVERY ACTION: System reboot (Docker recovery exhausted)"
                 notify "🚨 Docker Critical" "All Docker recovery methods failed - system reboot"
                 reboot_system
@@ -1565,13 +1583,14 @@ analyze_failure_and_recover() {
         touch "$EXTERNAL_HOLD_FILE"
         return 1
 
-    elif $internet_ok && $docker_ok && ! $internal_ok; then
+    else
         # Internal monitor (UptimeKuma localhost) down with Docker OK — genuinely
         # suspicious, services may be in a bad state. Docker restart is justified.
         log "🔍 DIAGNOSIS: Internal monitor down - services may not be accessible"
 
         case "$current_state" in
             0|1)
+                backup_hold "Docker restart" && return 1
                 log "RECOVERY ACTION: Light Docker restart (fix service accessibility)"
                 notify "🔄 Service Access" "Internal monitor down - restarting Docker services"
 
@@ -1591,11 +1610,6 @@ analyze_failure_and_recover() {
                 ;;
         esac
 
-    else
-        # Multiple or complex failure = escalated response
-        log "🔍 DIAGNOSIS: Complex failure pattern - using escalated recovery"
-        escalated_recovery
-        return $?
     fi
 }
 
@@ -1618,6 +1632,7 @@ escalated_recovery() {
 
     case "$current_state" in
         2|3)
+            backup_hold "deep cleanup" && return 1
             log "ESCALATION: Force Docker cleanup and restart"
             notify "🔄 Deep Cleanup" "Complex failure - performing deep Docker cleanup"
 
@@ -1631,12 +1646,14 @@ escalated_recovery() {
             fi
             ;;
         4)
+            backup_hold "reboot" && return 1
             log "ESCALATION: System reboot (last resort)"
             notify "🚨 CRITICAL" "System reboot - all recovery methods exhausted"
             reboot_system
             ;;
         *)
             # Start escalated recovery - Docker restart
+            backup_hold "Docker restart" && return 1
             log "ESCALATION: Starting with Docker restart"
             notify "🔄 Complex Recovery" "Complex failure detected - restarting Docker services"
 
@@ -1661,6 +1678,7 @@ reset_state_on_success() {
         notify "🟢 System Restored" "All services healthy - escalation reset"
         set_state 0
     fi
+    rm -f "$BACKUP_HOLD_FILE"
 }
 
 # --------------------------------------------------
@@ -1775,6 +1793,7 @@ main() {
     # and no later step restarts it while the HDD is absent. The flock rules out a reopen
     # in flight, so: Docker down + safe for it → start it before anything else.
     hdd_start_docker_if_safe || log "⚠️ Docker is down and was not started at run start"
+    restart_pending_backup_container
 
     # Check if manual intervention flag is set
     # Even if set, we still run health checks - if system is healthy, auto-clear the flag

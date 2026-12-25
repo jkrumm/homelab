@@ -35,6 +35,13 @@
 
 **Skipped intentionally:** UptimeKuma data (IaC), Caddy/Dozzle/FileBrowser state, homelab-private container state (except the audiobook state above), `/mnt/hdd/Filme`, `/mnt/hdd/Hörbücher/library` and `podcasts` (only its state above is kept), `/mnt/transfer/*` (empty since 2026-11-14), `/mnt/hdd/fuji/Videos`, `/mnt/hdd/Videos` (big personal videos, local mirror on the mini only). Argo needs no source of its own: its `shared` Postgres DB on the mini is dumped nightly into `/mnt/hdd/backups/vps-mini-postgres/` (inside `hermes-backup`), and the VPS-era cutover dump sits in `/mnt/hdd/backups/argo-cutover-final/` (moved from `~/argo-backups` on 2026-11-16).
 
+## Recovery steps wait for restic
+
+The watchdog holds its Docker restart, cleanup and reboot while restic runs, for up to 6 runs, and
+restarts `restic-backup` only after restic ends if the HDD was remounted meanwhile
+(`docs/watchdog-behaviors.md`). Its LUKS reopen does not wait: without the disk there is nothing
+left to back up.
+
 ## Karakeep SQLite — accepted risk
 
 Restic copies the live Karakeep SQLite database file-level, no dump. Karakeep is expected to run the

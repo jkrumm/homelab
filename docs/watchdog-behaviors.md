@@ -107,15 +107,14 @@ The watchdog monitors Tailscale connectivity to ensure private services remain a
 
 **Watchdog behavior:**
 
-| Time            | State | Action                                          |
-| --------------- | ----- | ----------------------------------------------- |
-| 0-10 min        | 0→1   | Wait for natural recovery (checks every 60s)    |
-| 10-20 min       | 1→2   | Continue waiting, log warnings                  |
-| 20-30 min       | 2→3   | Restart network interface (won't fix ISP issue) |
-| 30+ min         | 3     | Hold at 3, no reboot: 1Password is unreachable too (see scenario 9) |
+| State at the failing run | Action | State after a failure |
+|-|-|-|
+| 0, 1 | Wait up to 10 min for the internet (checks every 60 s) | 2 |
+| 2 | Restart the network interface (won't fix an ISP issue) | 3 |
+| 3, 4 | Reboot, max 3 per day, then the `manual_intervention_required` flag | unchanged |
 
-Only when 1Password still answers while the pings fail does state 3 lead to a reboot, and after
-3 reboots in a day to the `manual_intervention_required` flag.
+The reboot needs 1Password to answer while the pings fail. It usually does not, so the run holds
+at 3 (scenario 9).
 
 **Recovery:**
 Once internet returns, next watchdog run detects all healthy → auto-clears flag → resumes normal operation.
@@ -140,11 +139,14 @@ ntfy notifications are queued during outage, flushed when internet returns.
 
 **Watchdog behavior:**
 
-| State | Action                                         |
-| ----- | ---------------------------------------------- |
-| 0→1   | Restart Docker daemon + `docker compose up -d` |
-| 3     | If still failing, aggressive Docker cleanup (stop and start the daemon, `compose up -d`; no `docker system prune`, no `docker stop`: Docker does not start again what was stopped by hand) |
-| 3→4   | System reboot                                  |
+| State at the failing run | Action | State after a failure |
+|-|-|-|
+| 0, 1, 2 | Restart the Docker daemon + `docker compose up -d` (2 is where an internet loss leaves the state) | 3 |
+| 3 | Deep cleanup: stop and start the daemon, `compose up -d`; no `docker system prune`, no `docker stop` (Docker does not start again what was stopped by hand) | 4 |
+| 4 | Reboot | unchanged |
+
+At state 3 or 4 with the external monitor and the internal monitor down as well, the run reboots
+at once. A restart, cleanup or reboot waits for a running restic (below).
 
 **Recovery:**
 Usually resolves at state 1 (simple Docker restart).
@@ -165,19 +167,26 @@ Usually resolves at state 1 (simple Docker restart).
 
 **What keeps working:**
 
-- SSD-based services (UptimeKuma, Karakeep)
-- Caddy, cloudflared, Glance (no HDD dependency)
+- UptimeKuma (SSD), Caddy, cloudflared, Glance (no HDD dependency)
+- Not Karakeep: its data and Meilisearch index sit on the HDD
 
 **Watchdog behavior:**
 
-1. **Diagnose cause:**
-   - USB device not connected → Set manual intervention (hardware issue)
+1. **Attempts and diagnosis:**
+   - No `/etc/fstab` entry for `/mnt/hdd` → named as such, manual intervention
+   - USB device not connected → manual intervention (hardware issue)
    - Mapper missing, or **stale** (bound to a device node that vanished) → LUKS reopen (below)
-   - I/O errors in dmesg after a failed reopen → Cautious escalation (log only), then manual intervention
-   - Unknown cause → Normal escalation
+   - Reopen return code: cooldown holds the state; a failure retries (0→1→2) and then flags manual
+     intervention; a refused fsck or an unlockable non-empty mountpoint flags at once
 
 2. **Recovery attempts:**
-   - Mapper healthy: try `mount /mnt/hdd` up to 3 times, verify with a write test
+   - Mapper healthy: try `mount /mnt/hdd` up to 3 times, verify with a write test. With Docker
+     already running, containers that started without the disk still see the empty directory, so
+     every container with a mount under `/mnt/hdd` (`docker inspect`, any compose project) gets a
+     `docker restart`, which also starts a stopped one. Docker itself keeps running, and there is no
+     `compose up`. Containers with restart policy `no` (the VPN stack) come back through
+     `restore_vpn_stack`. While restic runs, `restic-backup` is left alone and noted in
+     `backup_restart_pending`; the first run after restic ends restarts it
    - Otherwise, or if remounting failed: **LUKS reopen** (`reopen_encrypted_hdd`) — stop
      Docker, unmount, `cryptsetup close`, `cryptdisks_start` (crypttab keyfile, by UUID),
      `e2fsck -p`, mount, write test, start Docker, `restore_vpn_stack`. Docker comes back
@@ -205,7 +214,7 @@ manual intervention. Every HDD-backed service was down for ~40 minutes.
   comes back is reopened without a human)
 - LUKS partition absent although the adapter is present
 - `e2fsck -p` refusing to repair — sets `hdd_fsck_needs_human`, which blocks every automatic mount/reopen until a human runs `e2fsck -f -y` and removes it
-- Persistent I/O errors (failing drive)
+- A reopen that keeps failing (failing drive or link)
 
 **SMART baseline** (ST18000NM003D, 2026-10-27, after the drop): `Power_Cycle_Count` 40,
 `Power-Off_Retract_Count` 13, `UDMA_CRC_Error_Count` 0, 0 reallocated/pending sectors.
@@ -361,15 +370,27 @@ A missing `base-url` in `config/ntfy/server.yml` only stops the notifications an
 
 ---
 
+## Running restic holds Docker restarts and reboots
+
+A Docker restart, deep cleanup or reboot kills a running backup, check or restore drill. While
+`docker exec restic-backup pgrep -x restic` succeeds, the run holds that step: the escalation state
+stays, one notification is queued, and after 6 held runs (about an hour,
+`BACKUP_HOLD_MAX_RUNS`) the step goes ahead. The count resets once restic is idle at a later step
+or all checks pass. Not held: the `cloudflared caddy` restart, the NIC restart and the LUKS reopen.
+
+---
+
 ## Escalation States
 
-| State | Name      | Trigger            | Recovery Action            |
-| ----- | --------- | ------------------ | -------------------------- |
-| 0     | Healthy   | All checks pass    | None                       |
-| 1     | Warning   | First failure      | Wait/retry, Docker restart |
-| 2     | Degraded  | Persistent failure | Internet down only: network interface restart; internal/complex: Docker cleanup |
-| 3     | Critical  | Recovery failed    | Aggressive Docker cleanup  |
-| 4     | Emergency | All else failed    | System reboot (max 3/day)  |
+The state is one number; what a rung does depends on the failure pattern.
+
+| Pattern | State 0, 1 | State 2 | State 3 | State 4 |
+|-|-|-|-|-|
+| Internet down | wait 10 min → 2 | NIC restart → 3 | reboot | reboot |
+| Docker containers down | Docker restart → 3 | Docker restart → 3 | deep cleanup → 4 | reboot |
+| Internal monitor down, Docker fine | Docker restart → 3 | deep cleanup → 4 | deep cleanup → 4 | reboot |
+
+A success returns to 0. External-only failures stay at 0 (scenario 4).
 
 ---
 
@@ -382,6 +403,7 @@ A missing `base-url` in `config/ntfy/server.yml` only stops the notifications an
 | `DOCKER_RESTART_WAIT`            | 120s          | After Docker daemon restart             |
 | `DOCKER_COMPOSE_STABILIZE_WAIT`  | 60s           | For containers to fully start           |
 | `MAX_REBOOTS_PER_DAY`            | 3             | Prevents reboot loops                   |
+| `BACKUP_HOLD_MAX_RUNS`           | 6             | Runs a step waits for a running restic  |
 | `EXTERNAL_MONITOR_PATIENCE_BUDGET` | 600s (10 min) | Once per recovery, polled every 60 s: wait for BetterStack to detect it |
 
 `verify_recovery` spends that budget only after the local checks pass, and succeeds when the box is
@@ -396,7 +418,8 @@ healthy even if BetterStack still reports down: the next run treats that as exte
 - 3 reboots in one day
 - HDD physically disconnected
 - LUKS partition absent / `e2fsck -p` refused
-- Persistent I/O errors
+- No `/etc/fstab` entry for the HDD
+- The HDD reopen failed repeatedly
 
 **Auto-cleared when:**
 
@@ -422,6 +445,8 @@ ssh homelab "sudo rm /var/lib/homelab_watchdog/manual_intervention_required"
 | `/var/lib/homelab_watchdog/state`                        | Current escalation level (0-4) |
 | `/var/lib/homelab_watchdog/external_monitor_hold`        | External-only failure, restart already done |
 | `/var/lib/homelab_watchdog/escalated_without_credentials` | State was raised without credentials |
+| `/var/lib/homelab_watchdog/backup_hold_runs`             | Runs a step has waited for restic |
+| `/var/lib/homelab_watchdog/backup_restart_pending`       | `restic-backup` still holds pre-remount mounts |
 | `/var/lib/homelab_watchdog/reboot_tracker`               | Reboot count for today         |
 | `/var/lib/homelab_watchdog/notification_queue`           | Queued notifications           |
 | `/var/lib/homelab_watchdog/manual_intervention_required` | Intervention flag              |
@@ -442,7 +467,7 @@ Notifications are sent to the ntfy `alerts` topic (priority 4 when a queued line
 - `🌐 Internet Down` - Network connectivity lost
 - `🐳 Docker Issue` - Container problems
 - `💿 HDD Disconnected` - Storage hardware issue
-- `🔐 Encryption Issue` - LUKS problem
+- `⏸️ Recovery Held` - a restart or reboot waits for restic
 - `🚨 CRITICAL` - System reboot initiated
 - `⚠️ Manual Intervention` - Automatic recovery suspended
 
@@ -474,7 +499,8 @@ The watchdog sends a heartbeat to an Uptime Kuma push monitor on every completed
 `bash tests/test_watchdog_decisions.sh` sources the watchdog (no side effects, no root) and
 asserts the decision table with recording stubs: external-only failure, internal-only
 escalation without the NIC rung, Docker down, internet down, the real internal-monitor check
-against fixture JSON (maintenance and incidents pass), and the heartbeat status. Its sequence tests
+against fixture JSON (maintenance and incidents pass), the restic hold and its end, every HDD repair return code, and the heartbeat status. Its sequence tests
 run `main` in a child bash with the script's own `set -e`, several runs in a row against one state
 directory: missing credentials, disk gone, Tailscale hanging, the external-only hold and the bounded
-`verify_recovery`.
+`verify_recovery`, the remount with Docker up, the late backup-container restart, the reopen
+return codes, the restart guard, the reboot limit and the flagged branch.
