@@ -108,7 +108,7 @@ Both machines are hardened with identical configurations (applied via `setup.sh`
 | **fail2ban**            | Enabled (sshd jail)                                                                                                                                    |
 | **sysctl**              | kptr_restrict=2, dmesg_restrict=1, ptrace_scope=2, rp_filter=1, log_martians=1, send_redirects=0, unprivileged_bpf_disabled=1                          |
 | **unattended-upgrades** | Security updates auto-installed. Docker packages blacklisted. Auto-reboot at 05:30 if kernel update pending                                           |
-| **Docker**              | `no-new-privileges:true` only on `ntfy` and `proton-bridge`. Memory limits on resource-heavy services. JSON log rotation |
+| **Docker**              | `no-new-privileges:true` only on `host-agent`, `host-probe`, `ntfy` and `proton-bridge`. Memory limits on resource-heavy services. JSON log rotation |
 | **Hetzner FW**          | VPS only: 2 rules — HTTPS (443) + MariaDB (33306). SSH removed (Tailscale-only access)                                                                 |
 
 **Emergency access:** HomeLab — physical access at remote location. VPS — Hetzner web console (no SSH needed).

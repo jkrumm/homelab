@@ -1,10 +1,10 @@
 name: homelab
 
 services:
-  # Read-only socket proxy for monitoring services (Glance, Dozzle, UptimeKuma)
+  # Read-only socket proxy for monitoring services (Dozzle, host-probe, UptimeKuma)
   # POST=0 — no write operations possible
   docker-socket-proxy:
-    # Pinned to the tag and digest the VPS runs: it holds the Docker socket. Bump by hand (/upgrade-stack).
+    # Pinned to the tag and digest the VPS runs: it holds the Docker socket. Bump by hand.
     image: tecnativa/docker-socket-proxy:lts@sha256:fd989c12c74edb8424f53f31a2054459f286967c93e113e91ea95432f066493b
     container_name: docker-socket-proxy
     restart: unless-stopped

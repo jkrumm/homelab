@@ -37,4 +37,4 @@ internal network with no external access. **Exceptions:** Watchtower gets a dedi
 `docker-socket-proxy-watchtower` (POST=1, DELETE=1) on its own isolated network. No proxy publishes a port.
 
 Both proxies hold the Docker socket, so they are pinned to the tag and digest the VPS runs and opt out of
-Watchtower. Bump them by hand, together (`/upgrade-stack`).
+Watchtower. Bump them by hand, together.
