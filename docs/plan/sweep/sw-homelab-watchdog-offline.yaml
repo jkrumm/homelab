@@ -13,7 +13,7 @@ facts:
   change: |-
     - Credential loading never ends the run: local checks and repairs go on, notifications stay queued, heartbeat and flush are skipped. A missing monitor token reads as unknown, never as down.
     - Without credentials the reboot rung, force_docker_cleanup, restore_vpn_stack and the `op run` compose calls stay off, and the state never goes above 3.
-    - Tailscale check and handler run before the mount check, outside the escalation result; both `tailscale status` calls get `timeout 15`, the op calls `timeout 20`, so a hung daemon cannot hold the lock and block the disk repair.
+    - Tailscale check and handler run before the mount check, outside the escalation result; both `tailscale status` calls get `timeout 15`, `op whoami` and `op read` get `timeout 20` (never the `op run` compose calls: it would cut a compose start), so a hung daemon cannot hold the lock and block the disk repair.
     - The external-only hold gets its own file; restart once, then quiet, stays. When all local checks pass the state goes back to 0, also while the hold is on; a run whose external check passes removes the file. Rewrite the test cases at tests/test_watchdog_decisions.sh:78 and :94, which pin the held state.
     - Skip the external wait when a local check already failed; one patience budget over all attempts, below 700 s.
     - Bearer and push tokens leave argv: header files by process substitution, `curl -K` for the push URL (scripts/homelab_watchdog.sh:193); the test's fake curl then reads the config file.
