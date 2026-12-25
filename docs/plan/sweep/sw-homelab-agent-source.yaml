@@ -1,0 +1,25 @@
+title: "The metrics agent is built from the same source as the one on the VPS, with its retry fix"
+kind: bug
+prio: 10
+after:
+  - "dotfiles-private:sw-sec-homelab-proxy"
+paths:
+  - "packages/host-agent"
+  - "docker-compose.yml"
+  - "docs/host-agent.md"
+  - "docs/repository-structure.md"
+facts:
+  why: |-
+    The agent on the VPS got a patch that repeats a send the Cloudflare route answered with a 5xx. This copy of the build has the same manifest and the same route and lacks the patch, so such an answer drops the samples. No loss was measured here.
+  what: |-
+    packages/host-agent/manifest.yaml (31 lines), packages/host-agent/Dockerfile:12-14, both build blocks in docker-compose.yml (host-agent and host-probe) and the comment above them, docs/host-agent.md:20-24, docs/repository-structure.md:13. The source is agent/ of the vps repo: manifest.yaml, patch-exporter.sh, Dockerfile:14-17.
+  change: |-
+    Give both build blocks an additional context: the agent directory of the public vps repo at a full commit that holds the patch (cdef336 or later), written once through a YAML anchor. The Dockerfile copies manifest.yaml and patch-exporter.sh from it and builds the patched manifest. Delete the local manifest. A new image tag, so a plain start cannot keep the old image. Correct the two documents: a version bump is now the commit, the builder version and the tag.
+  acceptance: |-
+    docker compose config is valid; the build log on the server shows the patch step; both containers run on the new tag and their metrics arrive in the store within five minutes (quote the query). When the builder refuses a git context, copy the two files instead and say so.
+  evidence: |-
+    Every copy was read by a hunter and a second reader on 2026-12-25; nothing was run. Re-check each line before acting and leave out what no longer holds.
+  decided: |-
+    Pinned to a commit, never a branch: the sweep's.
+  not: |-
+    config/host-agent/host.yaml and probe.yaml stay local: they differ on purpose. make host-agent-deploy recreates these two containers and nothing else.
