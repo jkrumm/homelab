@@ -5,6 +5,8 @@ paths:
   - scripts/homelab_watchdog.sh
   - tests/test_watchdog_decisions.sh
   - docs/watchdog-behaviors.md
+issue: 11179
+outcome: done
 facts:
   why: |-
     41d44ea02 and a0a365f33 (row sw-homelab-watchdog-disk) ask for a running restic through "docker exec" and read every answer but exit 1 as running, a timeout included. A Docker whose exec hangs is what the restart is there to fix: with no restic running the repair is held for six runs, about an hour, and the message says that restic is running.
