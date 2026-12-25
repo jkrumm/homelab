@@ -103,6 +103,13 @@ echo "user.slice weight lowered (drop-in 50-batch-weight.conf)"
 runuser -u "$USERNAME" -- env HOME="$USER_HOME" "$USER_HOME/homelab/scripts/builder-setup.sh" \
   || echo "builder-setup skipped — run 'make builder-setup' after re-login"
 
+# /mnt/hdd mounted before Docker (README -> Reusing an Existing Encrypted HDD). Enabled,
+# not started: a fresh box has no encrypted partition yet.
+install -m 755 "$USER_HOME/homelab/scripts/mount_hdd.sh" /usr/local/bin/mount_hdd.sh
+install -m 644 "$USER_HOME/homelab/config/systemd/mount-hdd.service" /etc/systemd/system/mount-hdd.service
+systemctl daemon-reload
+systemctl enable mount-hdd.service
+
 # WeatherOrb archive WORM: seal settled files (rationale in the script header).
 for unit in weatherorb-archive-seal.service weatherorb-archive-seal.timer; do
   install -D -m 644 "$USER_HOME/homelab/config/systemd/$unit" "/etc/systemd/system/$unit"

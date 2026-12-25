@@ -330,33 +330,13 @@ sudo journalctl -xe
 ### Mount automatically with a systemd service (belt-and-suspenders)
 
 crypttab/fstab alone don't guarantee `/mnt/hdd` is mounted *before* `docker.service`
-starts. Add an explicit ordering unit:
+starts. `config/systemd/mount-hdd.service` orders that and runs `scripts/mount_hdd.sh`;
+`setup.sh` installs and enables both. By hand, from the checkout:
 
 ```bash
-sudo tee /usr/local/bin/mount_hdd.sh <<'EOF'
-#!/bin/bash
-if ! mount | grep -q '/mnt/hdd'; then
-    mount /dev/mapper/encrypted_partition /mnt/hdd
-fi
-EOF
-sudo chmod +x /usr/local/bin/mount_hdd.sh
-
-sudo tee /etc/systemd/system/mount-hdd.service <<'EOF'
-[Unit]
-Description=Mount Encrypted HDD
-Before=docker.service
-After=systemd-cryptsetup@encrypted_partition.service
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/mount_hdd.sh
-RemainAfterExit=yes
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-sudo systemctl enable mount-hdd.service
+sudo install -m 755 scripts/mount_hdd.sh /usr/local/bin/mount_hdd.sh
+sudo install -m 644 config/systemd/mount-hdd.service /etc/systemd/system/mount-hdd.service
+sudo systemctl daemon-reload && sudo systemctl enable mount-hdd.service
 sudo reboot   # then: mount | grep /mnt/hdd
 ```
 

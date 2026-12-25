@@ -62,7 +62,7 @@ When running this skill, I will check:
 
 - Karakeep sidecars (`karakeep-chrome`, `karakeep-meili`)
 
-Caddy is Watchtower-managed and out of scope.
+Caddy and cloudflared are pinned and bumped by hand, outside /upgrade-stack (`docs/docker-operations.md` -> Container updates).
 
 ### Documentation Sync
 

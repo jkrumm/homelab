@@ -33,7 +33,9 @@ cat > /dev/null
 cp "${@: -1}" "$ETAGGED"
 while IFS= read -r f; do [ -f "$f" ] || { echo "no such file: $f" >&2; exit 1; }; done < "$ETAGGED"
 SH
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "$PUSHED"\n' > "$tmp/bin/curl"
 chmod +x "$tmp/bin/"*
+echo 'http://kuma.invalid/api/push/x' > "$tmp/push-url"
 
 check() { # check <what> <command...>
   local what="$1"
@@ -46,7 +48,9 @@ check() { # check <what> <command...>
 }
 seal() {
   : > "$tmp/sealed"
+  : > "$tmp/pushed"
   env PATH="$tmp/bin:$PATH" SEALED="$tmp/sealed" ETAGGED="$tmp/etagged" \
+    PUSHED="$tmp/pushed" WO_SEAL_PUSH_URL_FILE="$tmp/push-url" \
     WO_ARCHIVE_DEST="$tmp/archive" WO_SEAL_SETTLE_MIN=1 \
     bash "$root/scripts/weatherorb-archive-seal.sh" > "$tmp/out" 2>&1
 }
@@ -57,12 +61,14 @@ seal
 rc=$?
 check "clean tree: exit 0" [ "$rc" -eq 0 ]
 check "clean tree: seals the unsealed files" [ "$(wc -l < "$tmp/sealed" | tr -d ' ')" = 2 ]
+check "clean tree: pushes up" grep -q "status=up" "$tmp/pushed"
 
 old "$tmp/archive/past/with space" "$tmp/archive/past/odd(1)" "$tmp/archive/past/new
 line"
 seal
 rc=$?
 check "odd names: non-zero" [ "$rc" -ne 0 ]
+check "odd names: pushes down" grep -q "status=down.*unexpected name" "$tmp/pushed"
 check "odd names: the space name is reported" grep -q "not sealed: past/with space" "$tmp/out"
 check "odd names: the other one is reported" grep -q "not sealed: past/odd(1)" "$tmp/out"
 check "odd names: good files sealed" [ "$(sort "$tmp/sealed")" = "$(printf '%s\n' "$tmp/archive/past/good-1" "$tmp/archive/past/good-2")" ]

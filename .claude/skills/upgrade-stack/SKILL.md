@@ -33,10 +33,10 @@ context: fork
 
 Only the two **Karakeep sidecars** (`karakeep-chrome`, `karakeep-meili`) are upgraded by this skill; they pin images.
 Other containers opt out of Watchtower (`com.centurylinklabs.watchtower.enable: "false"`): `watchtower`, `restic-backup`,
-`host-agent`, `host-probe`, `proton-bridge`, `docker-socket-proxy`, `docker-socket-proxy-watchtower` and `dozzle-watchdog-logs`
+`host-agent`, `host-probe`, `proton-bridge`, `docker-socket-proxy`, `docker-socket-proxy-watchtower`, `caddy`, `cloudflared` and `dozzle-watchdog-logs`
 are pinned or local builds handled outside this skill. The two socket proxies are bumped by hand, together, to the tag and
-digest the VPS compose files pin. Caddy (`caddybuilds/caddy-cloudflare:latest`) and the Karakeep **web app** itself
-(`karakeep:release`, a floating tag) are Watchtower-managed and out of scope for this skill.
+digest the VPS compose files pin; `caddy` and `cloudflared` are bumped by hand too. The Karakeep **web app** itself
+(`karakeep:release`, a floating tag) is Watchtower-managed and out of scope for this skill.
 
 ### Karakeep Tier
 

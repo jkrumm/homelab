@@ -190,6 +190,16 @@ groups:
             retry_interval: 700
             maxretries: 1
 
+          # Pushed by scripts/weatherorb-archive-seal.sh (root timer, every 10 min): down on a
+          # failed run or a file left unsealed for its name. Push URL in
+          # ~/.config/uptime-kuma/weatherorb-seal-push-url.
+          - name: WeatherOrb Archive Seal - Push
+            type: push
+            interval: 1500 # 25 min: 10-min timer + a long backfill run
+            timeout: 48
+            retry_interval: 600
+            maxretries: 1
+
           - name: Restic Backup - Push
             type: push
             interval: 90000 # 25h — daily 03:30 backup cron + buffer

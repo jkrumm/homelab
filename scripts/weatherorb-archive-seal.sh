@@ -15,11 +15,26 @@
 # level (the retired pull's state, .sgwtmp multipart staging), INDEX.mini (the retired pull's
 # last index, kept as it was), *.part.
 # Deliberate deletion later needs `chattr -i` first.
+#
+# Every run that reaches the archive reports to a Kuma push monitor (WeatherOrb Archive
+# Seal - Push): down when it fails, an odd name included, up otherwise. The push URL is a
+# chmod-600 file; an unmounted disk pushes nothing, so the monitor goes down on silence.
 set -euo pipefail
 
 DEST="${WO_ARCHIVE_DEST:-/mnt/hdd/weatherorb-archive}"
 SETTLE_MIN="${WO_SEAL_SETTLE_MIN:-10}"
 RELPATH_RE='^[A-Za-z0-9._/-]+$'
+# An absolute path: the unit runs as root, the URL files live in jkrumm's home.
+PUSH_URL_FILE="${WO_SEAL_PUSH_URL_FILE:-/home/jkrumm/.config/uptime-kuma/weatherorb-seal-push-url}"
+
+heartbeat() { # heartbeat up|down <msg>; never fails the run
+  local url
+  [ -r "$PUSH_URL_FILE" ] || { echo "no push URL file at $PUSH_URL_FILE — monitor not wired" >&2; return 0; }
+  url="$(tr -d '[:space:]' < "$PUSH_URL_FILE")"
+  [ -n "$url" ] || return 0
+  curl -fsS --max-time 15 --retry 3 --get --data-urlencode "status=$1" --data-urlencode "msg=$2" \
+    --url "$url" > /dev/null || echo "heartbeat ping failed" >&2
+}
 
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
 # Unmounted HDD: nothing to seal (the bare mountpoint is locked by hdd-mountpoint-guard.sh).
@@ -28,14 +43,22 @@ mountpoint -q /mnt/hdd || { echo "/mnt/hdd not mounted — skipping"; exit 0; }
 
 all="$(mktemp)"
 todo="$(mktemp)"
-trap 'rm -f "$all" "$todo"' EXIT
+odd=0
+on_exit() {
+  local rc=$?
+  rm -f "$all" "$todo"
+  if [ "$rc" -eq 0 ]; then heartbeat up "sealed"
+  elif [ "$odd" -gt 0 ]; then heartbeat down "$odd file(s) with an unexpected name left unsealed"
+  else heartbeat down "seal failed, exit $rc"
+  fi
+}
+trap on_exit EXIT
 
 # The archive's relpath charset is RELPATH_RE. A name outside it is reported and left
 # unsealed, checked before lsattr so a newline in a name cannot split a line there.
 # Every other file is sealed, then the run exits non-zero.
 find "$DEST" -mindepth 1 \( -path "$DEST/.*" -o -path "$DEST/INDEX.mini*" \) -prune \
   -o -type f ! -name '*.part' -mmin "+$SETTLE_MIN" -print0 > "$all"
-odd=0
 while IFS= read -r -d '' f; do
   rel="${f#"$DEST"/}"
   if [[ "$rel" =~ $RELPATH_RE ]]; then

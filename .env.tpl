@@ -1,6 +1,5 @@
 # Homelab .env.tpl — secrets and config via 1Password
 # Usage: op run --env-file=.env.tpl -- docker compose up -d
-# Also used by homelab-private (absolute path reference)
 
 # --- Cloudflare ---
 # Token + account + primary zone ID live in `common` — shared with VPS.
@@ -41,26 +40,6 @@ B2_RESTIC_KEY_ID=op://common/backblaze-s3/ACCESS_KEY_ID
 B2_RESTIC_APP_KEY=op://common/backblaze-s3/SECRET_ACCESS_KEY
 # UptimeKuma push URL — backup heartbeat (post-success / post-failure)
 RESTIC_HEARTBEAT_URL=op://homelab/restic/HEARTBEAT_URL
-
-# --- Media (homelab-private services) ---
-WIREGUARD_PRIVATE_KEY=op://homelab/protonvpn/WIREGUARD_PRIVATE_KEY
-GLUETUN_HTTPPROXY_USER=op://homelab/protonvpn/HTTPPROXY_USER
-GLUETUN_HTTPPROXY_PASSWORD=op://homelab/protonvpn/HTTPPROXY_PASSWORD
-TORRENT_APP_TOKEN=op://homelab/torrent-app/TOKEN
-PROWLARR_API_KEY=op://homelab/prowlarr/API_KEY
-QBITTORRENT_PASSWORD=op://homelab/qbittorrent/PASSWORD
-TMDB_API_KEY=op://homelab/torrent-app/TMDB_API_KEY
-OMDB_API_KEY=op://homelab/torrent-app/OMDB_API_KEY
-MDBLIST_API_KEY=op://homelab/torrent-app/MDBLIST_API_KEY
-TRAKT_CLIENT_ID=op://homelab/torrent-app/TRAKT_CLIENT_ID
-JELLYFIN_API_KEY=op://homelab/jellyfin/API_KEY
-JELLYFIN_URL=http://jellyfin:8096
-JELLYFIN_USER_ID=op://homelab/config/JELLYFIN_USER_ID
-AUDIOBOOKSHELF_API_KEY=op://homelab/audiobookshelf/API_KEY
-AUDIOBOOKSHELF_URL=http://audiobookshelf
-
-# --- Notification URLs (contain push tokens in path) ---
-VPN_WATCHDOG_PUSH_URL=op://homelab/config/VPN_WATCHDOG_PUSH_URL
 
 # --- Host metrics agent (host-agent, host-probe → ClickStack on the VPS) ---
 # HyperDX ingestion key (public by design, same value browser bundles embed): authorizes OTLP writes to
