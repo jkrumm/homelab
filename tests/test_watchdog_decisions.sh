@@ -234,6 +234,11 @@ timeout() {
   "$@"
 }
 tailscale() { hang_guard tailscale; is tailscale 1; }
+# The host's pgrep answers for restic: 1 running, 0 none, "hang" the 124 of a probe that timed out
+pgrep() {
+  ! is restic hang || return 124
+  is restic 1
+}
 op() {
   hang_guard op
   case "$1" in
@@ -250,8 +255,8 @@ systemctl() {
   call "systemctl $*"
 }
 docker() {
-  # pgrep's own codes: 0 found, 1 none; "hang" is the 124 of a probe that timed out
-  if [[ "$1" == exec ]]; then ! is restic hang || return 124; is restic 1; return; fi
+  # The watchdog does not ask Docker for restic: a docker exec that never answers must hold nothing
+  if [[ "$1" == exec ]]; then return 124; fi
   if [[ "$1" == inspect && "${*: -1}" == gluetun ]]; then cat "$W/gluetun"; return; fi
   if [[ "$1" == inspect ]]; then cat "$W/containers"; return; fi
   if [[ "$1" == ps ]]; then
@@ -524,7 +529,14 @@ check "held cleanup: run ends" ended
 check "held cleanup: Docker untouched" not grep -qE 'systemctl (stop|restart) docker' "$W/calls"
 check "held cleanup: state stays 3" state_is 3
 
-# A probe that does not answer is not an idle backup
+# restic is asked on the host: a Docker whose exec never answers holds nothing when no restic runs
+fresh; world docker=0 restic=0; run
+check "exec hangs, no restic on the host: Docker restarted in the first run" called "systemctl restart docker"
+fresh; world docker=0 restic=1; run
+check "restic on the host: Docker untouched" not grep -qE 'systemctl (stop|restart) docker' "$W/calls"
+check "restic on the host: state stays 0" state_is 0
+
+# A host probe that does not answer is not an idle backup
 fresh; world docker=0 restic=hang; run
 check "restic probe times out: Docker untouched" not grep -qE 'systemctl (stop|restart) docker' "$W/calls"
 check "restic probe times out: state stays 0" state_is 0

@@ -381,11 +381,12 @@ A missing `base-url` in `config/ntfy/server.yml` only stops the notifications an
 ## Running restic holds Docker restarts and reboots
 
 A Docker restart, deep cleanup or reboot kills a running backup, check or restore drill. While
-`docker exec restic-backup pgrep -x restic` finds a process or does not answer (any exit but 1,
+`pgrep -x restic` on the host finds a process or does not answer (any exit but 1,
 a timeout included), the run holds that step: the escalation state
 stays, one notification is queued, and after 6 held runs (about an hour,
 `BACKUP_HOLD_MAX_RUNS`) the step goes ahead. The count resets once restic is idle at a later step
-or all checks pass. Not held: the `cloudflared caddy` restart, the NIC restart and the LUKS reopen.
+or all checks pass. The probe asks the host, not Docker: a hung Docker holds nothing while no restic runs.
+Not held: the `cloudflared caddy` restart, the NIC restart and the LUKS reopen.
 
 ---
 
