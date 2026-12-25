@@ -1,7 +1,9 @@
 title: "The audit skill stops putting a password on the command line, and stale parts go"
 kind: chore
 prio: 0
-after: [sw-homelab-restore-drill, sw-homelab-kuma-sync, dotfiles-private:sw-sec-homelab-proxy]
+after: [ sw-homelab-restore-drill, sw-homelab-kuma-sync, dotfiles-private:sw-sec-homelab-proxy ]
+issue: 11364
+outcome: done
 facts:
   why: |-
     - The audit skill puts the server's sudo password into the ssh command line (.claude/skills/audit/SKILL.md:260), where local and remote process lists show it and an agent may type it into a transcript.
