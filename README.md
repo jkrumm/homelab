@@ -37,7 +37,7 @@ a fresh server up from scratch.
 │                        HomeLab (Ubuntu 24.04)                        │
 │  Public:   Internet → Cloudflare CDN → CF Tunnel → caddy:80 → app    │
 │  Private:  Tailscale device → caddy:443 (HTTPS, Let's Encrypt) → app │
-│  21 containers · Storage: internal SSD + encrypted external HDD      │
+│  20 containers · Storage: internal SSD + encrypted external HDD      │
 │  Watchdog: self-healing monitor (root cron, every 10 min)            │
 ├──────────────────────────────────────────────────────────────────────┤
 │                   VPS (Hetzner ARM64, Ubuntu 22.04)                  │
@@ -76,7 +76,7 @@ challenge). Full network topology and the Caddy dual-http/https detail:
 
 #### HomeLab — Internal (no direct web access)
 
-Caddy, Cloudflared, three docker-socket-proxy variants (monitoring / Watchtower / argo; Argo now queries it from the Mac mini),
+Caddy, Cloudflared, two docker-socket-proxy instances (monitoring / Watchtower),
 Watchtower, Samba, host-agent and host-probe (metrics into ClickStack on the VPS,
 `docs/host-agent.md`), Restic Backup (daily 03:30
 cron), watchdog log sidecars. See `docs/repository-structure.md` for the full
@@ -108,7 +108,7 @@ Both machines are hardened with identical configurations (applied via `setup.sh`
 | **fail2ban**            | Enabled (sshd jail)                                                                                                                                    |
 | **sysctl**              | kptr_restrict=2, dmesg_restrict=1, ptrace_scope=2, rp_filter=1, log_martians=1, send_redirects=0, unprivileged_bpf_disabled=1                          |
 | **unattended-upgrades** | Security updates auto-installed. Docker packages blacklisted. Auto-reboot at 05:30 if kernel update pending                                           |
-| **Docker**              | `no-new-privileges:true` only on `docker-socket-proxy-claude`, `ntfy` and `proton-bridge`. Memory limits on resource-heavy services. JSON log rotation |
+| **Docker**              | `no-new-privileges:true` only on `ntfy` and `proton-bridge`. Memory limits on resource-heavy services. JSON log rotation |
 | **Hetzner FW**          | VPS only: 2 rules — HTTPS (443) + MariaDB (33306). SSH removed (Tailscale-only access)                                                                 |
 
 **Emergency access:** HomeLab — physical access at remote location. VPS — Hetzner web console (no SSH needed).

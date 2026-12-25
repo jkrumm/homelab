@@ -4,7 +4,8 @@ services:
   # Read-only socket proxy for monitoring services (Glance, Dozzle, UptimeKuma)
   # POST=0 — no write operations possible
   docker-socket-proxy:
-    image: tecnativa/docker-socket-proxy:latest
+    # Pinned to the tag and digest the VPS runs: it holds the Docker socket. Bump by hand (/upgrade-stack).
+    image: tecnativa/docker-socket-proxy:lts@sha256:fd989c12c74edb8424f53f31a2054459f286967c93e113e91ea95432f066493b
     container_name: docker-socket-proxy
     restart: unless-stopped
     logging:
@@ -43,11 +44,12 @@ services:
       socket-proxy:
     labels:
       glance.hide: true
+      com.centurylinklabs.watchtower.enable: 'false'
 
   # Write-enabled socket proxy for Watchtower only (POST+DELETE required for pull/stop/recreate)
   # Isolated on its own network — monitoring proxy is unaffected
   docker-socket-proxy-watchtower:
-    image: tecnativa/docker-socket-proxy:latest
+    image: tecnativa/docker-socket-proxy:lts@sha256:fd989c12c74edb8424f53f31a2054459f286967c93e113e91ea95432f066493b
     container_name: docker-socket-proxy-watchtower
     restart: unless-stopped
     logging:
@@ -244,9 +246,6 @@ services:
       - '8080:8080'
     networks:
       - cloudflared
-      - socket-proxy
-    depends_on:
-      - docker-socket-proxy
     restart: unless-stopped
     labels:
       glance.name: Glance
@@ -473,36 +472,6 @@ services:
       glance.url: https://s3.jkrumm.com/_/health
       glance.hide: false
 
-  # Read-only Docker socket proxy bound to Tailscale interface — argo API (on the Mac mini)
-  # queries homelab Docker container state via http://${HOMELAB_TAILSCALE_IP}:2376.
-  # Mirrors the VPS-side socket-proxy-claude pattern, in reverse.
-  docker-socket-proxy-claude:
-    image: tecnativa/docker-socket-proxy:latest
-    container_name: docker-socket-proxy-claude
-    restart: unless-stopped
-    security_opt:
-      - no-new-privileges:true
-    environment:
-      CONTAINERS: 1
-      STATS: 1
-      LOGS: 1
-      INFO: 1
-      VERSION: 1
-      POST: 0
-    ports:
-      - '${HOMELAB_TAILSCALE_IP}:2376:2375'
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    networks:
-      - socket-proxy-claude
-    logging:
-      driver: json-file
-      options:
-        max-size: '5m'
-        max-file: '2'
-    labels:
-      glance.hide: true
-
   # Karakeep (read-later / bookmark "everything bucket"; formerly Hoarder).
   # Tailscale-only at karakeep.jkrumm.com. web ⇄ meili (search) ⇄ chrome (crawl)
   # over the private karakeep-internal bridge; Caddy reaches web via the cloudflared bridge.
@@ -694,8 +663,6 @@ networks:
   socket-proxy-watchtower:
     driver: bridge
     internal: true # No external access needed
-  socket-proxy-claude:
-    driver: bridge # Bound to host Tailscale IP, not internal
   watchtower-egress:
     driver: bridge # Tailnet access to ntfy for notifications (Watchtower)
   proton-bridge:

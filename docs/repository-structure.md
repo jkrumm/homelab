@@ -35,9 +35,8 @@ directory in this repo. `dozzle/` is a root-owned bind mount (`.gitignore`d, hol
 
 ## Argo (api + dashboard) — separate repo
 
-`jkrumm/argo` runs natively on the Mac mini since 2026-10-30 (LaunchAgent `com.jkrumm.argo` on 127.0.0.1:7737, releases under `~/.argo`, `make deploy` / `make verify` / `make rollback` in the argo repo). It is still served at `https://argo.jkrumm.com` (tailnet-only: the DNS-only A record points at the mini's tailnet IP, the mini's Caddy serves it as an extra FQDN door). The homelab cannot reach that door (the source guard answers 403), so Kuma probes Argo through the mini's Kuma door (`GET /h/argo` on :8795, monitor `Argo - Door` in `uptime-kuma/monitors.mini-door.generated.yaml`); there is no `argo.jkrumm.com` probe from here. The argo API, queried from the mini, reads the homelab over Tailscale:
+`jkrumm/argo` runs natively on the Mac mini since 2026-10-30 (LaunchAgent `com.jkrumm.argo` on 127.0.0.1:7737, releases under `~/.argo`, `make deploy` / `make verify` / `make rollback` in the argo repo). It is still served at `https://argo.jkrumm.com` (tailnet-only: the DNS-only A record points at the mini's tailnet IP, the mini's Caddy serves it as an extra FQDN door). The homelab cannot reach that door (the source guard answers 403), so Kuma probes Argo through the mini's Kuma door (`GET /h/argo` on :8795, monitor `Argo - Door` in `uptime-kuma/monitors.mini-door.generated.yaml`); there is no `argo.jkrumm.com` probe from here. The argo API, queried from the mini, reads one thing of the homelab over Tailscale:
 
-- `http://${HOMELAB_TAILSCALE_IP}:2376` → docker-socket-proxy-claude (this repo)
 - `https://uptime.jkrumm.com` → uptime-kuma (this repo, via socket.io)
 
 See `~/SourceRoot/argo/`. The VPS Argo containers are stopped (rollback kept); the VPS `argo` schema is kept pending an owner decision.

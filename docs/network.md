@@ -21,19 +21,20 @@ Cloudflare DNS-01 challenge (`caddy-dns/cloudflare`, baked into the prebuilt
 Private-service DNS is a grey-cloud (DNS-only) Cloudflare A record pointing at the
 HomeLab Tailscale IP. Full rationale: `docs/decisions.md`.
 
-8 Docker bridge networks (`docker-compose.yml` → `networks:`): `cloudflared`,
+7 Docker bridge networks (`docker-compose.yml` → `networks:`): `cloudflared`,
 `socket-proxy`, `host-agent-egress` (host-probe's way out to ClickStack), `socket-proxy-watchtower`,
-`socket-proxy-claude`, `watchtower-egress`, `proton-bridge`, `karakeep-internal`.
+`watchtower-egress`, `proton-bridge`, `karakeep-internal`.
 
 **Tailnet:** `<tailnet>.ts.net`. Device IPs are placeholders in every tracked file —
 resolve the real ones via `tailscale status` or the admin console, never hardcode them here.
 
 ## Docker socket security
 
-Monitoring services (Glance, Dozzle, host-probe, UptimeKuma) access Docker via
+Monitoring services (Dozzle, host-probe, UptimeKuma) access Docker via
 `docker-socket-proxy` (`tcp://docker-socket-proxy:2375`) instead of a direct socket mount —
 read-only (CONTAINERS, IMAGES, INFO, NETWORKS, VOLUMES; POST/BUILD/EXEC blocked), on an
 internal network with no external access. **Exceptions:** Watchtower gets a dedicated
-`docker-socket-proxy-watchtower` (POST=1, DELETE=1) on its own isolated network; argo
-(on the Mac mini since 2026-10-30) reads container state through `docker-socket-proxy-claude`, bound to the HomeLab
-Tailscale IP on `:2376` (read-only, same restrictions; tailnet grant `tag:devhost -> tag:homelab`).
+`docker-socket-proxy-watchtower` (POST=1, DELETE=1) on its own isolated network. No proxy publishes a port.
+
+Both proxies hold the Docker socket, so they are pinned to the tag and digest the VPS runs and opt out of
+Watchtower. Bump them by hand, together (`/upgrade-stack`).
