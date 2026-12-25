@@ -24,7 +24,7 @@ else
     command -v secrets-run >/dev/null || { echo "UNHEALTHY: monitor check needs ARGO_TOKEN or secrets-run (runs on the Mac mini, where Argo is)"; exit 1; }
     token="$(secrets-run read op://common/api/SECRET)" || { echo "UNHEALTHY: could not read the Argo token"; exit 1; }
   fi
-  resp="$(curl -fsS --max-time 60 -H "Authorization: Bearer $token" "${ARGO_URL:-http://127.0.0.1:7737}/api/uptime-kuma/monitors")" \
+  resp="$(curl -fsS --max-time 60 -H @<(printf 'Authorization: Bearer %s\n' "$token") "${ARGO_URL:-http://127.0.0.1:7737}/api/uptime-kuma/monitors")" \
     || { echo "UNHEALTHY: Argo monitor list unreachable (${ARGO_URL:-http://127.0.0.1:7737})"; exit 1; }
 fi
 

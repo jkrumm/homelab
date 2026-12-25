@@ -4,7 +4,7 @@ Infrastructure-as-code for two machines: a HomeLab server (Ubuntu 24.04, physica
 box at a remote location) and the VPS (Hetzner ARM64, separate repo at
 `~/SourceRoot/vps`). Docker Compose + Caddy + Cloudflare Tunnel + Tailscale, self-healing
 via a cron watchdog, monitored with Uptime Kuma (config-as-code) and backed up nightly
-to Backblaze B2 via restic.
+with restic (targets: `docs/backups.md`).
 
 **For agent-facing operating rules, gotchas and the full command reference, see
 `AGENTS.md`.** This file is onboarding: what runs where, how to reach it, and how to set
@@ -314,11 +314,13 @@ After rebooting, verify that the partition is automatically decrypted and mounte
 df -h | grep hdd
 ```
 
-Update the permissions of the mounted partition:
+Ownership travels with the disk. On an empty or re-owned disk, hand uid 1000 only the folders its containers write (Samba, Filebrowser, the S3 gateway), never the whole disk: a recursive `chown`/`chmod` over `/mnt/hdd` opens every dump under `backups/` to all users.
 
 ```bash
-sudo chown -R 1000:1000 /mnt/hdd
-sudo chmod -R 755 /mnt/hdd
+sudo chown 1000:1000 /mnt/hdd
+sudo install -d -o 1000 -g 1000 /mnt/hdd/{fuji,Videos,Filme,inbox,Hörbücher,filebrowser,karakeep,weatherorb-archive}
+# re-owned disk only (the sealed archive files refuse a chown)
+sudo chown -R 1000:1000 /mnt/hdd/{fuji,Videos,Filme,inbox,Hörbücher,filebrowser,karakeep}
 ```
 
 If it doesn't mount automatically, check the system logs for errors:
@@ -431,12 +433,6 @@ human work; **S3** for anything scripted or agent-driven.
 
 ## Setup Dozzle
 
-### Setup certificates
-
-1. Download cert.pem and key.pem from 1Password HomeLab
-2. Rsync them to the HomeLab and the VPS: `rsync -avz cert.pem key.pem jkrumm@<vps-tailscale-host>:/home/jkrumm/homelab`
-3. Validate by checking the container logs
-
 ### Dozzle Authentication Setup
 
 1. Create the Dozzle data directory: `mkdir dozzle` (root-owned bind mount, gitignored)
@@ -447,7 +443,7 @@ human work; **S3** for anything scripted or agent-driven.
    vim dozzle/users.yml   # paste the generated output
    ```
 
-3. `docker-compose.yml` already has simple auth enabled, a 48-hour login session, and the `users.yml` volume mount.
+3. `docker-compose.yml` already has simple auth enabled, a long-lived login session, and the `users.yml` volume mount.
 4. Restart: `docker compose up -d dozzle`. Access at `https://dozzle.jkrumm.com` (username `jkrumm`).
 
 ### Viewing System Logs in Dozzle
@@ -492,22 +488,15 @@ Then `op run --env-file=.env.tpl -- docker compose up -d`.
 4. **Cloudflare WAF bypass** for monitors hitting VPS services through the tunnel:
    header `X-Uptime-Monitor` with a secret value (1Password → HomeLab), matched by a
    Cloudflare WAF custom rule to skip bot protection.
-5. **Migrating from HDD?**
-   ```bash
-   docker compose stop uptime-kuma
-   sudo rsync -av /mnt/hdd/uptimekuma/ /home/jkrumm/ssd/uptime-kuma/
-   sudo chown -R 1000:1000 /home/jkrumm/ssd/uptime-kuma
-   op run --env-file=.env.tpl -- docker compose up -d uptime-kuma
-   ```
-6. **Database maintenance (optional):**
+5. **Database maintenance (optional):**
    ```bash
    docker compose stop uptime-kuma
    sqlite3 /home/jkrumm/ssd/uptime-kuma/kuma.db "PRAGMA optimize;"
    sqlite3 /home/jkrumm/ssd/uptime-kuma/kuma.db "VACUUM;"
    op run --env-file=.env.tpl -- docker compose up -d uptime-kuma
    ```
-7. **Diagnostics:** `docker logs uptime-kuma -f | grep -iE "(warn|error)"`
-8. **Config as code:** monitors live in `uptime-kuma/monitors.yaml`, synced via
+6. **Diagnostics:** `docker logs uptime-kuma -f | grep -iE "(warn|error)"`
+7. **Config as code:** monitors live in `uptime-kuma/monitors.yaml`, synced via
    `sync.py` — commands and gotchas are in `uptime-kuma/AGENTS.md`
    (single copy, don't duplicate here). Required secret: `homelab/uptime-kuma/PASSWORD`.
 

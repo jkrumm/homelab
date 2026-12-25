@@ -50,7 +50,6 @@ HOST_AGENT_OTLP_KEY=op://common/owrvh2jm2kj4hgf6eki5wr3eoy/INGEST_KEY
 
 # --- Monitoring (scripts: watchdog, sync.py, monitors.yaml) ---
 BETTERSTACK_API_KEY=op://homelab/monitoring/BETTERSTACK_API_KEY
-BETTERSTACK_TOKEN=op://homelab/monitoring/BETTERSTACK_TOKEN
 UPTIME_MONITOR_TOKEN=op://homelab/monitoring/UPTIME_MONITOR_TOKEN
 FPP_SERVER_AUTH=op://homelab/monitoring/FPP_SERVER_AUTH
 UPTIME_KUMA_PASSWORD=op://homelab/uptime-kuma/PASSWORD

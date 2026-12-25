@@ -59,7 +59,7 @@ ssh homelab "docker inspect \$(docker ps -q) --format '{{.Name}} restarts={{.Res
 
 **Thresholds:**
 
-- CRITICAL: any container not running (schema-migrator-sync and schema-migrator-async are exempt — they exit 0 intentionally)
+- CRITICAL: any container not running
 - WARN: restart count >3 on any container
 - For private stack: any service showing `not found` or non-running health status is CRITICAL
 
@@ -95,7 +95,7 @@ If the container doesn't exist or has no output, report that the private watchdo
 - WARN: any failure or recovery action in recent log lines
 - CRITICAL: escalated state, repeated failures, or `manual_intervention_required`
 
-### Phase 4: Storage & Mounts
+### Phase 4: Storage, Mounts & Boot Files
 
 ```bash
 ssh homelab "df -h --output=source,target,pcent | grep -v 'tmpfs\|efivarfs\|udev' && echo '---' && (mountpoint -q /mnt/hdd && echo '/mnt/hdd: mounted' || echo '/mnt/hdd: NOT mounted') && (ls /mnt/hdd/ >/dev/null 2>&1 || echo '/mnt/hdd: directory unreadable') && echo '---' && docker system df"
@@ -107,6 +107,19 @@ ssh homelab "df -h --output=source,target,pcent | grep -v 'tmpfs\|efivarfs\|udev
 - WARN: any mount point >80% (includes root, /mnt/transfer, /mnt/hdd)
 - CRITICAL: any mount point >95%
 - WARN: Docker images reclaimable >10GB, Docker total reclaimable >80GB
+
+**Boot files** — a missing one shows only at the next reboot, so compare what is installed with the repo (comment lines ignored):
+
+```bash
+ssh homelab 'cd ~/homelab/config/systemd && for p in docker-after-tailscale.conf:docker.service.d/10-after-tailscale.conf user-slice-batch.conf:user.slice.d/50-batch-weight.conf rapl-power-limit.service:rapl-power-limit.service weatherorb-archive-seal.service:weatherorb-archive-seal.service weatherorb-archive-seal.timer:weatherorb-archive-seal.timer; do diff -I "^#" "${p%%:*}" "/etc/systemd/system/${p#*:}" >/dev/null 2>&1; echo "${p%%:*} rc=$?"; done'
+```
+
+```bash
+ssh homelab 'systemctl is-enabled weatherorb-archive-seal.timer rapl-power-limit.service mount-hdd.service; systemctl show user.slice -p CPUWeight; grep -E "/mnt/(hdd|transfer)" /etc/fstab; grep encrypted_partition /etc/crypttab; grep Automatic-Reboot-Time /etc/apt/apt.conf.d/50unattended-upgrades-local'
+```
+
+- WARN: any `rc` other than 0 (1 differs, 2 missing or unreadable), a unit not `enabled`, `CPUWeight` other than the one in `config/systemd/user-slice-batch.conf`, a reboot time other than the one `setup.sh` writes
+- CRITICAL: an `/mnt/hdd`, `/mnt/transfer` or `encrypted_partition` line that is absent or lacks `nofail` — a missing drive would stop boot
 
 ### Phase 5: Tailscale & Tunnel Health
 
@@ -162,7 +175,7 @@ ssh homelab "journalctl -p warning -n 100 --no-pager 2>/dev/null | grep -iE 'sud
 Get the list of running application containers (both stacks) and compare against what's monitored in the combined monitors.yaml.
 
 ```bash
-ssh homelab "docker ps --format '{{.Names}}' | grep -vE 'watchdog-logs|schema-migrator' | sort"
+ssh homelab "docker ps --format '{{.Names}}' | grep -vE 'watchdog-logs' | sort"
 ```
 
 ```bash
@@ -199,7 +212,7 @@ Compare the CF tunnel hostnames against the HTTP monitor URLs — every tunnel h
 1. Edit the appropriate `uptime-kuma/monitors.yaml` locally (homelab or homelab-private)
 2. Add `container_name:` to docker-compose.yml for affected service
 3. Commit and push
-4. Apply: `ssh homelab "cd ~/homelab && git pull && make uk-sync"`
+4. Apply: `make uk-sync` in the local checkout (it opens ssh itself and pulls on the server)
 5. Verify monitors appear in UptimeKuma UI
 
 ---
@@ -257,19 +270,26 @@ For each CRITICAL and WARN finding: auto-fix reversible remediations (container 
 | Main stack container not running       | `ssh homelab "cd ~/homelab && op run --env-file=.env.tpl -- docker compose up -d <name>"`                                                                                           |
 | Private stack container not running    | `ssh homelab "cd ~/homelab-private && make up"`                                                                                                                                     |
 | Container restart count >3             | Show `docker logs <name> --tail=20`, offer `docker compose restart <name>` in appropriate stack dir                                                                                 |
-| Main watchdog escalation 1-2           | Show recent log, offer reset: `ssh homelab "echo 'PASSWORD' \| sudo -S bash -c 'echo 0 > /var/lib/homelab_watchdog/state'"` (get password from 1Password `Private/homelab-server`)  |
-| Main watchdog escalation 3-4           | Same reset as above, plus investigate root cause in logs                                                                                                                            |
-| `manual_intervention_required` present | Get password: `ROOT_PW=$(op read "op://Private/homelab-server/password")` then `ssh homelab "echo '$ROOT_PW' \| sudo -S rm /var/lib/homelab_watchdog/manual_intervention_required"` |
+| Main watchdog escalation 1-2 | Show recent log, offer the **reset** command below |
+| Main watchdog escalation 3-4 | Same reset, plus investigate root cause in logs |
+| `manual_intervention_required` present | Offer the **clear-flag** command below |
 | Private watchdog failure               | `ssh homelab "cd ~/homelab-private && make up"` to restart the affected stack                                                                                                       |
-| Cloudflared errors                     | `ssh homelab "cd ~/homelab && op run --env-file=.env.tpl -- docker compose up -d cloudflared"`                                                                                      |
+| Cloudflared errors | `make restart svc=cloudflared` in the local checkout (`up -d` does nothing on a running container) |
 | Tailscale down                         | `ssh homelab "sudo systemctl restart tailscaled"`                                                                                                                                   |
 | Docker image bloat >20GB               | `ssh homelab "docker image prune -f"` (dangling only — safe)                                                                                                                        |
 | Apt security updates available         | `ssh homelab "sudo apt upgrade -y --only-upgrade"`                                                                                                                                  |
-| `/mnt/hdd` not mounted or unreadable   | Report mount failure + provide recovery hint (no auto-fix — LUKS encrypted, requires manual unlock)                                                                                 |
+| `/mnt/hdd` not mounted or unreadable | Report it, no auto-fix: the watchdog log (`/var/log/homelab_watchdog.log`) says what it tried, and `sudo ~/homelab/scripts/hdd-mountpoint-guard.sh` (HDD unmounted) is the recovery the owner runs |
 | Disk >95% full                         | Report + suggest `docker system prune` — do NOT auto-run, show command for user to confirm                                                                                          |
-| Missing UptimeKuma monitor             | Edit correct monitors.yaml locally, add `container_name:` if needed, commit + push, then `ssh homelab "cd ~/homelab && git pull && make uk-sync"`                                   |
+| Missing UptimeKuma monitor | Edit correct monitors.yaml locally, add `container_name:` if needed, commit + push, then `make uk-sync` locally |
 
-**Watchdog reset note:** The state file requires sudo. Get the server password via `op read "op://Private/homelab-server/password"` locally, then use `echo '<pw>' | sudo -S bash -c 'echo 0 > /var/lib/homelab_watchdog/state'` over SSH.
+**Watchdog commands** — both files need sudo, and the password goes over stdin, never onto a command line. They work on the MacBook only (`op://Private` is unreadable on the mini): there, show the command to the owner.
+
+```bash
+# reset the escalation state (double quotes: inside single quotes the redirect would run without sudo)
+op read "op://Private/homelab-server/password" | ssh homelab 'sudo -S -p "" bash -c "echo 0 > /var/lib/homelab_watchdog/state"'
+# clear the manual-intervention flag
+op read "op://Private/homelab-server/password" | ssh homelab 'sudo -S -p "" rm /var/lib/homelab_watchdog/manual_intervention_required'
+```
 
 **After each repair:** Re-run the relevant phase command to verify before moving on.
 

@@ -44,6 +44,10 @@ mounts it only to read each filesystem's usage.
 ├── restic/cache/         # Restic local cache (~200 MB metadata)
 ├── beszel.retired-2026/  # Beszel hub data, retired 2026-11-19 (Issue 2102); delete after 2026-12-19
 ├── filebrowser/          # FileBrowser config
+├── Filme/                # Film library
+├── Hörbücher/            # config/ + metadata/ are restic sources
+├── inbox/                # Drop folder, reachable as hdd/inbox over S3
+├── karakeep/             # data/ (restic source) + meili/ (search index)
 ├── backups/              # FPP MySQL hourly dump + weatherorb-accounts/ (retired V1 DB dumps, no longer pulled) (restic source)
 └── weatherorb-archive/   # S3 bucket the Mac mini pushes to (sha256-verified, write-once, files sealed chattr +i; NOT restic-backed)
 ```

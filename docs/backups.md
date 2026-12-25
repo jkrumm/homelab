@@ -84,8 +84,7 @@ The V1 account DB lived on the VPS and its hourly dumps were pulled here (hourly
 monitor `WeatherOrb Accounts Backup - Push`). V1 was taken off the VPS on 2026-11-17 and the
 database dropped (3 synthetic API-key identities, no real user), so the pull, its cron entry and
 its monitor are gone. The last dumps stay in `/mnt/hdd/backups/weatherorb-accounts/` (a restic
-source, nothing prunes them any more); `scripts/weatherorb-accounts-restore-check.sh [dump]` still
-restores one into a throwaway `postgres:18` container. Delete the directory when the owner says so.
+source, nothing prunes them any more). Delete the directory when the owner says so.
 
 ## WeatherOrb archive — pushed from the mini
 
