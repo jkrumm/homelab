@@ -26,25 +26,37 @@ RELPATH_RE='^[A-Za-z0-9._/-]+$'
 mountpoint -q /mnt/hdd || { echo "/mnt/hdd not mounted — skipping"; exit 0; }
 [ -d "$DEST" ] || { echo "no $DEST — skipping"; exit 0; }
 
+all="$(mktemp)"
 todo="$(mktemp)"
-trap 'rm -f "$todo"' EXIT
+trap 'rm -f "$all" "$todo"' EXIT
 
-# lsattr prints "<flags> <path>"; the archive's relpath charset has no whitespace, and
-# anything outside it is reported instead of sealed.
+# The archive's relpath charset is RELPATH_RE. A name outside it is reported and left
+# unsealed, checked before lsattr so a newline in a name cannot split a line there.
+# Every other file is sealed, then the run exits non-zero.
 find "$DEST" -mindepth 1 \( -path "$DEST/.*" -o -path "$DEST/INDEX.mini*" \) -prune \
-  -o -type f ! -name '*.part' -mmin "+$SETTLE_MIN" -print0 \
-  | xargs -0 -r lsattr -d -- \
-  | awk '$1 !~ /i/ { print $2 }' > "$todo"
-
+  -o -type f ! -name '*.part' -mmin "+$SETTLE_MIN" -print0 > "$all"
 odd=0
-while IFS= read -r f; do
+while IFS= read -r -d '' f; do
   rel="${f#"$DEST"/}"
-  [[ "$rel" =~ $RELPATH_RE ]] || { echo "unexpected name, not sealed: ${rel:0:80}" >&2; odd=$((odd + 1)); }
-done < "$todo"
-[ "$odd" -eq 0 ] || exit 1
+  if [[ "$rel" =~ $RELPATH_RE ]]; then
+    printf '%s\0' "$f"
+  else
+    echo "unexpected name, not sealed: ${rel:0:80}" >&2
+    odd=$((odd + 1))
+  fi
+done < "$all" > "$todo"
+
+# lsattr prints "<flags> <path>": keep the whole path of every file without the i flag.
+xargs -0 -r lsattr -d -- < "$todo" | awk '$1 !~ /i/ { sub(/^[^ ]+ +/, ""); print }' > "$all"
+mv "$all" "$todo"
+
+finish() {
+  [ "$odd" -eq 0 ] || { echo "$odd file(s) with an unexpected name left unsealed" >&2; exit 1; }
+  exit 0
+}
 
 n="$(wc -l < "$todo" | tr -d ' ')"
-[ "$n" -gt 0 ] || { echo "nothing to seal"; exit 0; }
+[ "$n" -gt 0 ] || { echo "nothing to seal"; finish; }
 
 python3 -I - "$todo" <<'PY'
 import hashlib, os, sys
@@ -63,3 +75,61 @@ PY
 
 tr '\n' '\0' < "$todo" | xargs -0 -r chattr +i --
 echo "sealed $n files"
+finish
+
+
+[ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
+# Unmounted HDD: nothing to seal (the bare mountpoint is locked by hdd-mountpoint-guard.sh).
+mountpoint -q /mnt/hdd || { echo "/mnt/hdd not mounted — skipping"; exit 0; }
+[ -d "$DEST" ] || { echo "no $DEST — skipping"; exit 0; }
+
+all="$(mktemp)"
+todo="$(mktemp)"
+trap 'rm -f "$all" "$todo"' EXIT
+
+# The archive's relpath charset is RELPATH_RE. A name outside it is reported and left
+# unsealed, checked before lsattr so a newline in a name cannot split a line there.
+# Every other file is sealed, then the run exits non-zero.
+find "$DEST" -mindepth 1 \( -path "$DEST/.*" -o -path "$DEST/INDEX.mini*" \) -prune \
+  -o -type f ! -name '*.part' -mmin "+$SETTLE_MIN" -print0 > "$all"
+odd=0
+while IFS= read -r -d '' f; do
+  rel="${f#"$DEST"/}"
+  if [[ "$rel" =~ $RELPATH_RE ]]; then
+    printf '%s\0' "$f"
+  else
+    echo "unexpected name, not sealed: ${rel:0:80}" >&2
+    odd=$((odd + 1))
+  fi
+done < "$all" > "$todo"
+
+# lsattr prints "<flags> <path>": keep the whole path of every file without the i flag.
+xargs -0 -r lsattr -d -- < "$todo" | awk '$1 !~ /i/ { sub(/^[^ ]+ +/, ""); print }' > "$all"
+mv "$all" "$todo"
+
+finish() {
+  [ "$odd" -eq 0 ] || { echo "$odd file(s) with an unexpected name left unsealed" >&2; exit 1; }
+  exit 0
+}
+
+n="$(wc -l < "$todo" | tr -d ' ')"
+[ "$n" -gt 0 ] || { echo "nothing to seal"; finish; }
+
+python3 -I - "$todo" <<'PY'
+import hashlib, os, sys
+backfilled = 0
+for path in open(sys.argv[1]).read().split("\n"):
+    if not path or "user.etag" in os.listxattr(path):
+        continue
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    os.setxattr(path, "user.etag", f'"{h.hexdigest()}"'.encode())
+    backfilled += 1
+print(f"etag backfilled on {backfilled} files")
+PY
+
+tr '\n' '\0' < "$todo" | xargs -0 -r chattr +i --
+echo "sealed $n files"
+finish

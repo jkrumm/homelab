@@ -549,7 +549,7 @@ make restic-snapshots   # list snapshots in B2
 make restic-stats       # repo size + dedup stats
 make restic-check       # weekly structure check now (restic check --no-lock)
 make restic-check-subset # this half-month's read-back slice (1/24 of the pack data)
-make restic-drill       # restore drill: sample from the newest B2 snapshot, sha256 vs live
+make restic-drill       # restore drill from B2: sources, sample vs live, Postgres dump, SQLite databases
 make restic-run         # trigger an unscheduled backup
 make restic-logs        # follow container logs
 make restic-prune       # quarterly, from your Mac, uses the master B2 key

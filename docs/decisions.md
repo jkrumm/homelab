@@ -348,7 +348,7 @@ upload; the metadata that ended with it: 2 albums, 2 shared links, 100 unnamed f
 5 memories, 9 tags, no favourites.
 
 Kept: one final `pg_dump` plus README under `/mnt/hdd/backups/immich-final/` (restic source
-`hermes-backup`; the restore drill gzip-tests it from the snapshot) and the one uploaded original in
+`hermes-backup`; no longer checked by the restore drill since 2026-12-25) and the one uploaded original in
 `Bilder/Anderes/Immich-Upload/`. Gone: the containers, images, `model-cache` volume, `immich`
 network, Caddy route (DNS is the `*.jkrumm.com` wildcard), Glance widget, `make immich-upgrade`, the
 Kuma group and its Better Stack twin, the dump-check cron and push-URL file, the `**/immich/**`
@@ -416,3 +416,13 @@ to the factory door), not a digest. A batch job that fills the box now pages no 
 **Data.** `/mnt/hdd/beszel` is moved aside as `/mnt/hdd/beszel.retired-2026`, not deleted; it can be deleted after
 2026-12-19 (30 days). Rollback: move the directory back, restore the two compose services, the Caddy block and the Kuma
 monitors from git history, `make up`.
+
+## Restore drill and excludes: what a green has to prove (2026-12-25)
+
+The drill sampled whatever files it found, so an emptied source passed, and the one dump it opened
+belonged to a retired service. It now requires a file from every mounted source, checks the newest
+nightly Postgres dump folder against its `SHA256SUMS` and runs `quick_check` on a fixed list of
+application databases, with the host's `sqlite3` on a copy (the restic image has none). The retired
+Immich dump stays in the backup, unchecked. The `build`/`dist`/`target`/`.cache` excludes are
+anchored to `/sources/Dev` (about 80 MB more in the other sources). The WeatherOrb seal now seals
+every well-named file before it exits non-zero on an odd name.

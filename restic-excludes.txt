@@ -23,10 +23,11 @@
 **/node_modules/**
 **/.next/**
 **/.nuxt/**
-**/dist/**
-**/build/**
-**/target/**
-**/.cache/**
+# Anchored to the development source: elsewhere a folder of this name can hold documents.
+/sources/Dev/**/dist/**
+/sources/Dev/**/build/**
+/sources/Dev/**/target/**
+/sources/Dev/**/.cache/**
 **/.venv/**
 **/__pycache__/**
 **/*.pyc

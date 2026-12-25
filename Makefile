@@ -236,7 +236,7 @@ uk-export: ## Export current Uptime Kuma monitors to YAML
 # replays six seeded crontabs against a stubbed `crontab`.
 # tests/test_watchdog_decisions.sh covers the watchdog's alert decisions.
 # tests/test_watchdog_thermal.sh covers the CPU temperature alert hysteresis.
-test: ## Run the local regression suite (uptime-kuma sync guard + setup.sh cron replay + pipefail-head guard + ntfy topic guard + verify-monitors fixtures + watchdog decisions + thermal hysteresis) — no network, no server
+test: ## Run the local regression suite (uptime-kuma sync guard + setup.sh cron replay + pipefail-head guard + ntfy topic guard + verify-monitors fixtures + watchdog decisions + thermal hysteresis + restore drill + archive seal) — no network, no server
 	uv run tests/test_uptime_kuma_sync_guard.py
 	cd packages/host-agent/waitfor && go test ./...
 	bash tests/test_setup_cron_replay.sh
@@ -245,6 +245,8 @@ test: ## Run the local regression suite (uptime-kuma sync guard + setup.sh cron 
 	bash tests/test_verify_monitors.sh
 	bash tests/test_watchdog_decisions.sh
 	bash tests/test_watchdog_thermal.sh
+	bash tests/test_restic_drill.sh
+	bash tests/test_weatherorb_seal.sh
 
 # ── ntfy ─────────────────────────────────────────────────────────────────────
 # Subscribes the owner's ntfy account to config/ntfy/topics.txt (ntfy-mac follows the

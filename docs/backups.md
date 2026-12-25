@@ -6,12 +6,15 @@
 **Container:** `mazzolino/restic`, pinned by digest (restic 0.19.1, built 2026-07-07) — see `restic-backup` service in `docker-compose.yml`. Watchtower skips it (`watchtower.enable: false`); bump the digest by hand after a check and a drill pass on the new image.
 **Excludes:** `restic-excludes.txt` at repo root
 
-> ⚠ **Editing the excludes file requires `make restic-deploy`.** It is bind-mounted as a
-> single file (`./restic-excludes.txt:/excludes.txt:ro`), so Docker binds the *inode* — and
-> `git pull` replaces the file rather than editing in place. After a pull the host file is
-> new but the container still reads the old inode, so exclude changes silently do nothing
-> until the container is recreated. Verify with:
-> `docker exec restic-backup tail -3 /excludes.txt`
+> ⚠ **A deploy does not reload the excludes file.** It is bind-mounted as a single file
+> (`./restic-excludes.txt:/excludes.txt:ro`), so Docker binds the *inode*, and `git pull` replaces
+> the file. `make deploy` and `make restic-deploy` run `up -d`, which keeps the container and its
+> old inode. After a push: `make deploy` (it pulls; `make restart` does not), then
+> `make restart svc=restic-backup` while restic is idle, then check
+> `ssh homelab docker exec restic-backup cat /excludes.txt`.
+
+The `build`, `dist`, `target` and `.cache` excludes apply under `/sources/Dev` only: in other
+sources a folder of that name can hold documents. `node_modules` is excluded everywhere.
 
 ## Sources backed up
 
@@ -58,7 +61,7 @@ Immich is gone; the owner is fully on Shutterflow. One final `pg_dump` is kept a
 `/mnt/hdd/backups/immich-final/immich-db-final-<ts>-v3.3.5-pg14.sql.gz` with a `README`
 beside it (Immich v3.3.5, the pinned VectorChord Postgres 14 image, restore recipe). It sits
 inside the restic source `/mnt/hdd/backups` (`/sources/hermes-backup`), so it goes offsite
-with the nightly run, and the restore drill still gzip-tests it from the snapshot. Restic
+with the nightly run. The restore drill no longer checks it. Restic
 excludes nothing Immich-specific any more. The uploaded original moved to
 `Bilder/Anderes/Immich-Upload/`.
 
@@ -237,12 +240,18 @@ files under `/sources`, removes the directory and pushes the status:
 
 - sample: 3 files per source (files up to 64 MiB, no glob characters in the name), picked
   by a shuffle seeded with the date (`DRILL_SEED=<text>` replays a run);
-- plus the final Immich database dump in the snapshot (`DUMP_GLOB`, default
-  `immich-db-final-*.sql.gz`: `gzip -t` and the `PostgreSQL database dump complete`
-  trailer). No dump in the snapshot is a note, not a failure;
-- a live file changed after the snapshot or gone from the live tree is skipped and named;
-  any other difference, a missing restored file or fewer than 10 compared files exits
-  non-zero and pushes `down`;
+- every mount under `/sources` must hold at least one file in the snapshot; the run names
+  each source and fails on an empty one;
+- the newest complete nightly Postgres dump folder (`vps-mini-postgres/<ts>/` with a
+  `SHA256SUMS`) is restored whole (about 3 GiB) and checked with `sha256sum -c`. No folder,
+  or one more than 48 h (`DUMP_MAX_AGE_H`) older than the snapshot, fails;
+- the application databases (`DATABASES` in the script) are restored with their `-wal` files,
+  copied to the host and checked with the host's `sqlite3` (`PRAGMA quick_check`; the image
+  has none). A missing one or any answer but `ok` fails. A new application database is added
+  to that list;
+- a live file of the sample changed after the snapshot or gone from the live tree is skipped and
+  named; any other difference, a missing restored file or fewer than 10 compared files fails;
+- any failure exits non-zero and pushes `down`;
 - `DRILL_TAMPER=1` flips a restored byte first: the proof that a mismatch is caught.
 
 ### Prune — how to read when it is due
@@ -260,6 +269,43 @@ larger than one snapshot, and that ratio (1.26 on 2026-11-15) said nothing about
 
 Last prune: 2026-11-15, with the master key after the two stale locks were removed. A dry run
 afterwards: nothing to repack or delete, 5.6 GiB (1.2%) unused of 466.6 GiB.
+
+## Bringing back hidden object versions
+
+The daily key has no delete right, but `writeFiles` can hide a file (`b2_hide_file`) or upload a
+newer version over it. A hidden file is missing for restic (`restic check` reports missing packs,
+index or snapshot files). The older version stays until a bucket lifecycle rule removes it, so act
+before that. From the Mac, with the master key:
+
+```bash
+b2 account authorize                                   # master key, prompted
+b2 ls --recursive --versions --long b2://jkrumm/backups/homelab/restic   # hide markers show as "hide"
+b2 file unhide "b2://jkrumm/<full file name>"          # once per hidden file
+```
+
+A file overwritten by a newer version instead: delete the bad version by its id
+(`b2 rm --versions`, check its help first) so the older one is current again. Afterwards
+`make restic-check-subset` or a full `restic check --read-data-subset`. Not rehearsed.
+
+## Rewiring after a loss of the monitor data
+
+Uptime Kuma's database (`~/ssd/uptime-kuma`) is not backed up. A fresh one mints new push
+tokens, so every pusher goes silent until rewired (not rehearsed):
+
+1. Create the admin user, the Docker host and the UI-managed notification providers, and the
+   `homelab-watchdog` status page (`make verify` reads it).
+2. `make uk-sync` creates the monitors (`uptime-kuma/AGENTS.md`).
+3. Read each new token with `api.get_monitor(<id>)["pushToken"]` and write it where the
+   pusher reads it:
+
+| Pusher | Where the URL or token lives |
+|-|-|
+| Watchdog | `op://homelab/uptime-kuma/PUSH_TOKEN` (token only) |
+| Nightly restic backup | `op://homelab/restic/HEARTBEAT_URL`, then `make restart svc=restic-backup` while restic is idle |
+| Restic checks and drill | `~/.config/uptime-kuma/restic-{check-weekly,check-subset,restore-drill}-push-url` on the HomeLab, mode 600 |
+| Other push monitors | their owning repo's secret; the list is every `type: push` in `uptime-kuma/monitors.yaml` |
+
+4. `make verify` after one run of each job; `make restic-check` and `make restic-drill` run two now.
 
 ## Heartbeat monitoring
 

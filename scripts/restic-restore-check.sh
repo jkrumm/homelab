@@ -6,19 +6,24 @@
 # container), hashes it against the live files, and pushes the result.
 #
 #   1. newest `homelab`-tagged snapshot, its file list (`restic ls --json`)
-#   2. per source (the first path segment under /sources): SAMPLE_PER_SOURCE files,
+#   2. every mount under /sources must hold at least one file in the snapshot, else
+#      the run fails and names it: an emptied folder passes the nightly push.
+#   3. per source (the first path segment under /sources): SAMPLE_PER_SOURCE files,
 #      chosen by a shuffle seeded with DRILL_SEED (default: today's date, so a run is
 #      reproducible and the next one picks other files). Files over MAX_FILE_MIB and
 #      names with glob/control characters are not candidates.
-#   3. restic restore of exactly those files into a temp dir inside the container
-#   4. sha256 of every restored file against the live file under /sources. A live file
+#   4. the newest complete nightly Postgres dump folder (one with SHA256SUMS) and the
+#      application databases in DATABASES, each with its -wal file
+#   5. restic restore of exactly those into a temp dir inside the container
+#   6. sha256 of every restored file against the live file under /sources. A live file
 #      that changed after the snapshot (mtime newer than the snapshot) or vanished is
 #      skipped and named; any other difference fails the run.
-#   5. the newest DUMP_GLOB database dump in the snapshot is restored too: `gzip -t`
-#      and pg_dump's "dump complete" trailer. No such dump in the snapshot is a note,
-#      not a failure. Default: the final Immich dump kept after the
-#      retirement (/mnt/hdd/backups/immich-final).
-#   6. the temp dir is removed, status pushed: up only if every check passed and at
+#   7. the dump folder: `sha256sum -c SHA256SUMS`; no folder, or one more than
+#      DUMP_MAX_AGE_H older than the snapshot, fails.
+#   8. every database is copied to the host and `PRAGMA quick_check`ed with the host's
+#      sqlite3 (the image has none). Missing from the snapshot, or any answer but
+#      `ok`, fails. No skip for changed files: the restored copy is what is checked.
+#   9. the temp dirs are removed, status pushed: up only if every check passed and at
 #      least MIN_VERIFIED files were compared.
 #
 # DRILL_TAMPER=1 appends a byte to the first restored file before the compare — the
@@ -34,7 +39,22 @@ SAMPLE_PER_SOURCE="${SAMPLE_PER_SOURCE:-3}"
 MAX_FILE_MIB="${MAX_FILE_MIB:-64}"
 MIN_VERIFIED="${MIN_VERIFIED:-10}"
 DRILL_SEED="${DRILL_SEED:-$(date +%Y-%m-%d)}"
-DUMP_GLOB="${DUMP_GLOB:-immich-db-final-*.sql.gz}"
+SOURCES="${SOURCES_ROOT:-/sources}" # overridden by the tests only
+MOUNTS_FILE="${MOUNTS_FILE:-/proc/mounts}"
+DUMP_DIR="${DUMP_DIR:-$SOURCES/hermes-backup/vps-mini-postgres}"
+DUMP_MAX_AGE_H="${DUMP_MAX_AGE_H:-48}"
+# Paths under /sources. A `*` in the file name picks the newest match (dated names).
+DATABASES=(
+  "Karakeep/db.db"
+  "Karakeep/queue.db"
+  "Hoerbuecher-state/config/absdatabase.sqlite"
+  "Buecher/calibre/library/metadata.db"
+  "Buecher/cwa/config/app.db"
+  "Buecher/cwa/config/cwa.db"
+  "Buecher/cwa/shelfmark-config/users.db"
+  "hermes-backup/hermes/state.db"
+  "hermes-backup/iris/iris-*.db"
+)
 PUSH_FILE="${HOME}/.config/uptime-kuma/restic-restore-drill-push-url"
 
 log() { echo "$(date -Iseconds) restic-restore-check $*"; }
@@ -64,17 +84,42 @@ fail() {
 }
 
 command -v jq > /dev/null || fail "jq missing on the host"
+command -v sqlite3 > /dev/null || fail "sqlite3 missing on the host"
 
 snap_json="$(dx restic snapshots --no-lock --tag homelab --latest 1 --json)" || fail "restic snapshots failed"
 snap="$(jq -r '.[-1].id // empty' <<< "$snap_json")"
 [ -n "$snap" ] || fail "no homelab snapshot in the repository"
 snap_time="$(jq -r '.[-1].time' <<< "$snap_json")"
-snap_epoch="$(date -d "$snap_time" +%s)"
+# restic prints nanoseconds and an offset; jq parses it the same on every host.
+snap_epoch="$(jq -rn --arg t "$snap_time" '$t
+  | capture("^(?<d>[^.Z+]{19})([.][0-9]+)?(?<z>Z|(?<s>[+-])(?<h>[0-9]{2}):(?<m>[0-9]{2}))$")
+  | ((.d + "Z") | fromdateiso8601)
+    - (if .z == "Z" then 0
+       else ((.h | tonumber) * 3600 + (.m | tonumber) * 60) * (if .s == "+" then 1 else -1 end) end)')" \
+  || fail "cannot read the snapshot time $snap_time"
+[ -n "$snap_epoch" ] || fail "cannot read the snapshot time $snap_time"
 log "snapshot ${snap:0:8} of $snap_time, seed $DRILL_SEED"
 
 # path<TAB>size of every regular file; one pass over the snapshot tree.
 max_bytes=$((MAX_FILE_MIB * 1024 * 1024))
 dx restic ls --no-lock --json "$snap" > "$work/ls.json" || fail "restic ls $snap failed"
+jq -r 'select(.struct_type == "node" and .type == "file") | .path' "$work/ls.json" > "$work/files.txt"
+
+# Every mounted source holds at least one file in the snapshot.
+dx cat "$MOUNTS_FILE" > "$work/mounts" || fail "cannot read the container's mounts"
+awk -v root="$SOURCES/" 'index($2, root) == 1 { print $2 }' "$work/mounts" | LC_ALL=C sort -u > "$work/sources.txt"
+[ -s "$work/sources.txt" ] || fail "no source mounted under $SOURCES"
+empty=""
+names=""
+while IFS= read -r m; do
+  n="$(M="$m/" awk 'index($0, ENVIRON["M"]) == 1 { n++ } END { print n + 0 }' "$work/files.txt")"
+  name="${m#"$SOURCES"/}"
+  log "source $name: $n files"
+  names="${names:+$names, }$name"
+  [ "$n" -gt 0 ] || empty="${empty:+$empty, }$name"
+done < "$work/sources.txt"
+[ -z "$empty" ] || fail "snapshot ${snap:0:8} holds no file of: $empty"
+
 jq -r --argjson max "$max_bytes" '
   select(.struct_type == "node" and .type == "file")
   | select(.size > 0 and .size <= $max)
@@ -84,25 +129,36 @@ jq -r --argjson max "$max_bytes" '
 
 # Seeded shuffle, SAMPLE_PER_SOURCE per /sources/<source>/.
 seed_num="$(printf '%s' "$DRILL_SEED" | cksum | cut -d' ' -f1)"
-awk -F'\t' -v seed="$seed_num" -v per="$SAMPLE_PER_SOURCE" '
+awk -F'\t' -v seed="$seed_num" -v root="$SOURCES/" '
   BEGIN { srand(seed) }
-  { split($1, seg, "/"); print rand() "\t" seg[3] "\t" $1 }' "$work/candidates.tsv" \
+  { split(substr($1, length(root) + 1), seg, "/"); print rand() "\t" seg[1] "\t" $1 }' "$work/candidates.tsv" \
   | sort -k1,1 \
   | awk -F'\t' -v per="$SAMPLE_PER_SOURCE" '{ if (n[$2]++ < per) print $3 }' > "$work/sample.txt"
 sample_n="$(wc -l < "$work/sample.txt")"
-sources_n="$(awk -F/ '{print $3}' "$work/sample.txt" | sort -u | wc -l)"
-log "sample: $sample_n files from $sources_n sources"
+log "sample: $sample_n files"
 
-# Newest database dump in the snapshot (its name carries a sortable timestamp).
-dump_path="$(jq -r --arg glob "$DUMP_GLOB" '
-  select(.struct_type == "node" and .type == "file") | .path' "$work/ls.json" \
-  | awk -v g="$DUMP_GLOB" 'BEGIN { gsub(/\./, "\\.", g); gsub(/\*/, ".*", g) } { n = split($0, p, "/"); if (p[n] ~ "^" g "$") print p[n] "\t" $0 }' \
-  | sort | awk -F'\t' 'END { print $2 }')"
+# Newest complete nightly dump folder: a timestamped directory holding SHA256SUMS.
+dump="$(D="$DUMP_DIR/" awk 'index($0, ENVIRON["D"]) == 1 {
+    n = split(substr($0, length(ENVIRON["D"]) + 1), p, "/")
+    if (n == 2 && p[2] == "SHA256SUMS" && p[1] ~ /^[0-9]+T[0-9]+Z$/) print p[1] }' "$work/files.txt" \
+  | sort | awk 'END { print }')"
+
+# Resolve DATABASES against the snapshot; a missing one fails after the other checks.
+db_paths=()
+db_missing=""
+for entry in "${DATABASES[@]}"; do
+  p="$(D="$SOURCES/${entry%/*}/" G="${entry##*/}" awk '
+    BEGIN { g = ENVIRON["G"]; gsub(/[.]/, "[.]", g); gsub(/[*]/, ".*", g) }
+    index($0, ENVIRON["D"]) == 1 && substr($0, length(ENVIRON["D"]) + 1) ~ ("^" g "$")' "$work/files.txt" \
+    | sort | awk 'END { print }')"
+  if [ -n "$p" ]; then db_paths+=("$p"); else db_missing="${db_missing:+$db_missing, }$entry"; fi
+done
 
 target="$(dx mktemp -d /tmp/restic-drill.XXXXXX)"
 include=()
 while IFS= read -r p; do include+=(--include "$p"); done < "$work/sample.txt"
-[ -z "$dump_path" ] || include+=(--include "$dump_path")
+[ -z "$dump" ] || include+=(--include "$DUMP_DIR/$dump")
+for p in ${db_paths[@]+"${db_paths[@]}"}; do include+=(--include "$p" --include "$p-wal"); done
 
 log "restoring into $CONTAINER:$target"
 dx restic restore --no-lock "$snap" --target "$target" "${include[@]}" > "$work/restore.log" 2>&1 \
@@ -145,22 +201,59 @@ while IFS= read -r p; do
 done < "$work/sample.txt"
 log "files: $verified matched, $mismatch mismatched, $skipped skipped"
 
-dump_note="no dump matching $DUMP_GLOB in the snapshot"
-if [ -n "$dump_path" ]; then
-  dump_file="$target$dump_path"
-  if dx gzip -t "$dump_file" 2> /dev/null \
-    && dx sh -c 'zcat "$1" | tail -c 4096 | grep -q "PostgreSQL database dump complete"' sh "$dump_file"; then
-    dump_note="dump $(basename "$dump_path") gzip-valid with the complete trailer"
+problems=()
+[ "$mismatch" -eq 0 ] || problems+=("$mismatch sample mismatch(es)")
+
+# Nightly Postgres dump: present, fresh against the snapshot, checksums intact.
+if [ -z "$dump" ]; then
+  problems+=("no complete dump folder in $DUMP_DIR")
+else
+  dump_epoch="$(jq -rn --arg t "$dump" '$t | strptime("%Y%m%dT%H%M%SZ") | mktime')"
+  age_h=$(((snap_epoch - dump_epoch) / 3600))
+  [ "$((snap_epoch - dump_epoch))" -le "$((DUMP_MAX_AGE_H * 3600))" ] \
+    || problems+=("dump $dump is ${age_h} h older than the snapshot")
+  if dx sh -c 'cd "$1" && grep -q "[.]dump\$" SHA256SUMS && sha256sum -c SHA256SUMS' sh "$target$DUMP_DIR/$dump" > "$work/sums.log" 2>&1; then
+    log "dump $dump: SHA256SUMS ok, ${age_h} h older than the snapshot"
   else
-    log "DUMP BAD: $dump_path (gzip -t or trailer failed)"
-    mismatch=$((mismatch + 1))
-    dump_note="dump $(basename "$dump_path") BAD"
+    grep -v ': OK$' "$work/sums.log" | awk 'NR <= 5' || true
+    problems+=("dump $dump fails its SHA256SUMS")
   fi
 fi
-log "$dump_note"
 
-[ "$mismatch" -eq 0 ] || fail "restore drill ${snap:0:8}: $mismatch mismatch(es), $verified matched"
-[ "$verified" -ge "$MIN_VERIFIED" ] || fail "restore drill ${snap:0:8}: only $verified files compared (< $MIN_VERIFIED)"
+# Application databases, on a copy outside the container.
+[ -z "$db_missing" ] || problems+=("database(s) not in the snapshot: $db_missing")
+db_ok=0
+for p in ${db_paths[@]+"${db_paths[@]}"}; do
+  name="${p#"$SOURCES"/}"
+  rm -f "$work/db" "$work/db-wal" "$work/db-shm"
+  if ! dx cat "$target$p" > "$work/db"; then
+    problems+=("cannot copy the restored database $name")
+    continue
+  fi
+  # 1 is "no -wal file"; anything else means it could not be asked.
+  wal=0
+  dx test -e "$target$p-wal" || wal=$?
+  if [ "$wal" -gt 1 ] || { [ "$wal" -eq 0 ] && ! dx cat "$target$p-wal" > "$work/db-wal"; }; then
+    problems+=("cannot copy the -wal of $name")
+    continue
+  fi
+  # quick_check reports damage as result rows with exit 0: only a lone `ok` passes.
+  result="$(nice -n 19 sqlite3 -batch "$work/db" 'PRAGMA quick_check;' 2>&1)" || result="sqlite3 exit $?: $result"
+  if [ "$result" = "ok" ]; then
+    log "database $name: quick_check ok"
+    db_ok=$((db_ok + 1))
+  else
+    log "DATABASE BAD: $name: $(printf '%s' "$result" | awk 'NR <= 3')"
+    problems+=("database $name fails quick_check")
+  fi
+done
 
-log "OK: snapshot ${snap:0:8}, $verified files sha256-identical to the live tree from $sources_n sources, $dump_note"
-heartbeat up "ok ${snap:0:8} ${verified} files, ${dump_note}"
+[ "$verified" -ge "$MIN_VERIFIED" ] || problems+=("only $verified files compared (< $MIN_VERIFIED)")
+if [ "${#problems[@]}" -gt 0 ]; then
+  msg="$(printf '%s; ' "${problems[@]}")"
+  fail "restore drill ${snap:0:8}: ${msg%; }"
+fi
+
+summary="${verified} files sha256-identical, dump ${dump}, ${db_ok} databases ok, sources: $names"
+log "OK: snapshot ${snap:0:8}, $summary"
+heartbeat up "ok ${snap:0:8} ${summary}"
