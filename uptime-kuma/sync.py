@@ -37,6 +37,7 @@ Hardcoded defaults (homelab-specific):
 
 import argparse
 import json
+import math
 import os
 import re
 import sys
@@ -192,7 +193,23 @@ def monitor_diff(params: dict, live: dict, notification_ids: list, want_active=N
     return diff
 
 
-def build_monitor_params(monitor: dict, defaults: dict, cloudflare_header: dict, parent_id: int = None) -> dict:
+def resend_interval(monitor: dict, defaults: dict, interval: int, watcher: bool) -> int:
+    """Kuma's resendInterval: the DOWN beats between two repeats of the alert, 0 = never.
+
+    Kuma posts a webhook once per change of state and only logs a failure, so an
+    alert the factory door missed comes back only through this repeat. A
+    monitor's own `resend_interval` wins; else `resend_hours` from the defaults,
+    in beats of `interval` seconds. Groups never notify, and watchers page the
+    owner directly, so neither repeats by default.
+    """
+    if "resend_interval" in monitor:
+        return monitor["resend_interval"]
+    if watcher or monitor.get("type") == "group":
+        return 0
+    return math.ceil(defaults.get("resend_hours", 0) * 3600 / interval)
+
+
+def build_monitor_params(monitor: dict, defaults: dict, cloudflare_header: dict, parent_id: int = None, watcher: bool = False) -> dict:
     """Build monitor parameters from YAML config."""
     monitor_type = get_monitor_type(monitor.get("type", "http"), monitor["name"])
     params = {
@@ -245,12 +262,7 @@ def build_monitor_params(monitor: dict, defaults: dict, cloudflare_header: dict,
     # Method
     params["method"] = monitor.get("method", defaults.get("method", "GET"))
 
-    # Resend notification every N consecutive down checks (0 = notify once, no resend).
-    # Keeps a continuously-down monitor nagging instead of firing a single alert that
-    # gets missed while the outage persists for days.
-    params["resendInterval"] = monitor.get(
-        "resend_interval", defaults.get("resend_interval", 0)
-    )
+    params["resendInterval"] = resend_interval(monitor, defaults, params["interval"], watcher)
 
     # Headers
     headers = {}
@@ -472,22 +484,33 @@ def sync_monitors(api: UptimeKumaApi, config: dict, dry_run: bool = False, delet
         # connection details (password, host, query). See DB_MONITOR_TYPES.
         if monitor.get("type") in DB_MONITOR_TYPES and name in existing:
             print(f"  [SKIP-DB] {name} (connection details preserved from UI)")
-            # Only the alert routing converges: edit_monitor merges its kwargs into
-            # the monitor as Kuma holds it, so the UI-managed fields round-trip.
+            # Only the alerting converges (routing and repeat): edit_monitor merges
+            # its kwargs into the monitor as Kuma holds it, so the UI-managed
+            # fields round-trip.
             monitor_id = existing[name]["id"]
             live_ids = sorted(existing[name].get("notificationIDList") or [])
+            changes, labels = {}, []
             if live_ids != sorted(monitor_notifications):
                 print(f"  [NOTIFY-DRIFT] {name}: live={live_ids} expected={sorted(monitor_notifications)}")
-                if not dry_run:
-                    try:
-                        api.edit_monitor(monitor_id, notificationIDList=monitor_notifications)
-                        print(f"  [UPDATED] {name} (notifications only)")
-                    except Exception as e:
-                        errors += 1
-                        print(f"  [ERROR] Failed to update notifications of {name}: {e}")
+                changes["notificationIDList"] = monitor_notifications
+                labels.append("notifications")
+            # The beats run at the interval Kuma holds, which may be UI-managed here.
+            interval = existing[name].get("interval") or monitor.get("interval", defaults.get("interval", 60))
+            resend = resend_interval(monitor, defaults, interval, name in watchers)
+            if resend != (existing[name].get("resendInterval") or 0):
+                print(f"  [UPDATE] {name} (id={monitor_id}): resendInterval")
+                changes["resendInterval"] = resend
+                labels.append("resendInterval")
+            if changes and not dry_run:
+                try:
+                    api.edit_monitor(monitor_id, **changes)
+                    print(f"  [UPDATED] {name} ({', '.join(labels)} only)")
+                except Exception as e:
+                    errors += 1
+                    print(f"  [ERROR] Failed to update {', '.join(labels)} of {name}: {e}")
             return monitor_id
 
-        params = build_monitor_params(monitor, defaults, cloudflare_header, parent_id)
+        params = build_monitor_params(monitor, defaults, cloudflare_header, parent_id, watcher=name in watchers)
         # Pause state: every non-push monitor declares it through params; a push
         # monitor only when its YAML says `active` explicitly, so a push monitor
         # without the key is left as Kuma holds it.

@@ -1267,6 +1267,58 @@ def test_no_duplicate_adds():
     return 5, 5 - len(failures), failures
 
 
+RESEND_FIXTURE = """\
+settings:
+  defaults:
+    resend_hours: 6
+  notifications:
+    - ntfy - Alerts
+    - Factory door
+  direct_notifications:
+    - ntfy - Alerts
+  watchers:
+    - watch-mon
+groups:
+  - name: TestGroup
+    monitors:
+      - name: leaf-mon
+        type: push
+      - name: watch-mon
+        type: push
+      - name: own-mon
+        type: push
+        resend_interval: 1
+      - name: db-mon
+        type: postgres
+"""
+
+
+def test_resend_interval():
+    failures = []
+    defaults = {"resend_hours": 6}
+    for interval, want in ((60, 360), (250, 87), (172800, 1)):
+        got = sync.build_monitor_params({"name": "m", "interval": interval}, defaults, {})["resendInterval"]
+        if got != want:
+            failures.append(f"interval {interval}: resendInterval {got}, want {want}")
+    providers = [{"id": 1, "name": "ntfy - Alerts"}, {"id": 2, "name": "Factory door"}]
+    live = [{"id": 5, "name": "db-mon", "type": "postgres", "interval": 250, "resendInterval": 0,
+             "notificationIDList": [2]}]
+    with tempfile.TemporaryDirectory() as td:
+        cfg = write_yaml(Path(td), "monitors.yaml", RESEND_FIXTURE)
+        rc, out, err = run_main(["--config", cfg, "--dry-run"], notifications=providers, monitors=live)
+        if rc != 0 or "db-mon (id=5): resendInterval" not in out or FAKE_KUMA_STATE["edited"]:
+            failures.append(f"dry-run must show the DB monitor and edit nothing: rc={rc} out={out!r}")
+        rc, out, err = run_main(["--config", cfg], notifications=providers, monitors=live)
+        if FAKE_KUMA_STATE["edited"] != [(5, {"resendInterval": 87})]:
+            failures.append(f"DB monitor with 0 not edited to 87: {FAKE_KUMA_STATE['edited']!r}")
+        added = {a["name"]: a["resendInterval"] for a in FAKE_KUMA_STATE["added"]}
+        want = {"TestGroup": 0, "leaf-mon": 360, "watch-mon": 0, "own-mon": 1}
+        if added != want:
+            failures.append(f"created monitors: resendInterval {added!r}, want {want!r}")
+
+    return 6, 6 - len(failures), failures
+
+
 GROUPS = [
     ("1. unset variable aborts", test_unset_variable_aborts),
     ("2. set-to-empty aborts identically", test_empty_variable_aborts_identically),
@@ -1290,6 +1342,7 @@ GROUPS = [
     ("15b. watcher table matches docs", test_watcher_table_matches_docs),
     ("16. sync fidelity", test_sync_fidelity),
     ("17. push pause state", test_push_pause_state),
+    ("19. resend interval", test_resend_interval),
     ("18. no duplicate adds", test_no_duplicate_adds),
     ("18b. monitor added after login is found", test_monitor_added_after_login_is_found),
 ]

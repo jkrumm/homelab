@@ -22,6 +22,10 @@ settings:
     retry_interval: 60
     accepted_statuscodes: ['200-299']
     method: GET
+    # A monitor that stays DOWN alerts again after this many hours, so an alert the
+    # factory door missed is not lost (watchers: never, they page directly).
+    # Pause a monitor that is meant to stay down.
+    resend_hours: 6
 
   # Cloudflare WAF bypass header (applied to all external monitors)
   cloudflare_bypass_header:
@@ -334,7 +338,7 @@ groups:
         timeout: 48
         retry_interval: 3600
         maxretries: 1
-        resend_interval: 1 # re-alert via ntfy every down beat (~12h) while the sync stays broken
+        resend_interval: 1 # alert the factory door again every down beat (~12h) while the sync stays broken
 
       # Weekly manual 1Password export backup, run locally from the Mac.
       - name: 1Password Backup - Push

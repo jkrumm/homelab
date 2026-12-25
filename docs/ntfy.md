@@ -33,6 +33,8 @@ while a lead is already on it. The factory's 30-minute rule forwards an alert it
 solved to `factory` (priority 4-5); a routed alert that heals inside the window pages no one.
 A monitor with no route in the factory still files an Issue after 10 minutes.
 
+An alert the software factory's door misses is sent again while the monitor stays down, because every DOWN monitor except the watchers repeats (`resend_hours: 6` in `monitors.yaml`). Uptime Kuma posts once per change of state and only logs a failure, so the repeat arrives after at most about six hours or one interval, whichever is longer, and the factory counts it on the open Issue. Pause a monitor meant to stay down, or it files again after each quiet period.
+
 The exceptions watch the factory itself. A dead factory cannot page for itself, so these keep
 the direct `alerts` page (provider `ntfy - Alerts`) next to the door:
 

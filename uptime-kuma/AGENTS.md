@@ -23,6 +23,10 @@ ssh homelab "cd ~/homelab && op run --env-file=.env.tpl -- uptime-kuma/.venv/bin
   unsolved alert after 30 minutes. sync.py aborts (exit 4) on a watcher that
   matches no monitor; the table in `docs/ntfy.md` is checked against the list by
   `make test`; `make uk-dry-run` shows live drift as `[NOTIFY-DRIFT]`.
+- **A DOWN monitor alerts again** every `resend_hours` (6), because Kuma sends the door webhook
+  once and only logs a failure. sync.py converts hours to Kuma's `resendInterval` (DOWN beats:
+  rounded-up hours / interval), DB monitors included (live interval); watchers and groups get 0, a
+  monitor's own `resend_interval` wins. Pause a monitor meant to stay down.
 - **The monitor name is the identity.** sync.py aborts (exit 5, dry-run too) before any
   write when Kuma already holds two monitors with one name, and refreshes the list with
   `getMonitorList` right before every add (the library caches it until that event), refusing (`[ERROR] ... already exists`,
