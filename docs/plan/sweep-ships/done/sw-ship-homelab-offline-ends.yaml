@@ -1,11 +1,13 @@
 title: "The watchdog makes up for what it skipped while 1Password was away, and says when outside access is back"
 kind: bug
 prio: 35
-after: [sw-homelab-watchdog-disk]
+after: [ sw-homelab-watchdog-disk ]
 paths:
   - scripts/homelab_watchdog.sh
   - tests/test_watchdog_decisions.sh
   - docs/watchdog-behaviors.md
+issue: 11161
+outcome: done
 facts:
   why: |-
     Four gaps of c27f47f9b (row sw-homelab-watchdog-offline), each walked by a second reader; the second is older.
