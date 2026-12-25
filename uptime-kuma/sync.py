@@ -16,8 +16,8 @@ Usage (from ~/homelab on homelab):
     # Sync monitors
     op run --env-file=.env.tpl -- uptime-kuma/.venv/bin/python uptime-kuma/sync.py
 
-    # Export current monitors to YAML
-    op run --env-file=.env.tpl -- uptime-kuma/.venv/bin/python uptime-kuma/sync.py --export
+    # Delete orphans: refused unless every --require-config file loaded
+    op run --env-file=.env.tpl -- uptime-kuma/.venv/bin/python uptime-kuma/sync.py --delete-orphans --require-config <file>
 
     # Slow instance: raise the Socket.IO timeout, and trace a failure in full
     op run --env-file=.env.tpl -- uptime-kuma/.venv/bin/python uptime-kuma/sync.py --timeout 120 --verbose
@@ -68,7 +68,7 @@ EXIT_ROUTES_INVALID = 4
 EXIT_DUPLICATE_MONITORS = 5
 
 
-# `make uk-sync` / `uk-dry-run` / `uk-export` are the supported entrypoints — they
+# `make uk-sync` / `uk-dry-run` / `uk-delete-orphans` are the supported entrypoints — they
 # wrap every invocation in `op run --env-file=.env.tpl`. Nothing but the Makefile
 # enforces that, so the unresolved-var guard below is the backstop for a bare
 # invocation: on 2026-08-01 a broken `op run` plus a hand-run sync substituted ""
@@ -268,55 +268,10 @@ def build_monitor_params(monitor: dict, defaults: dict, cloudflare_header: dict,
     return params
 
 
-def plan_webhook_providers(api: UptimeKumaApi, config: dict) -> list:
-    """Validate `settings.webhooks` and plan the provider writes; mutates nothing.
-
-    Every other provider stays UI-managed (they can hold secret URLs). A webhook
-    carries a bearer token, so it is declared with `token_env` naming the env var; the
-    token itself never enters the YAML. Returns [(action, live_id, params)] with action
-    "create" or "update" (converged providers are omitted). Every field and token is
-    checked before any write, so a bad second entry cannot leave the first half-applied.
-    """
-    declared = config.get("settings", {}).get("webhooks") or []
-    live = {n["name"]: n for n in api.get_notifications()}
-    plan = []
-    for hook in declared:
-        missing = [k for k in ("name", "url", "token_env") if not hook.get(k)]
-        if missing:
-            print(f"Error: settings.webhooks entry {hook!r} lacks {missing}", file=sys.stderr)
-            sys.exit(EXIT_UNRESOLVED_ENV)
-        if not hook["url"].startswith("https://"):
-            print(f"Error: webhook '{hook['name']}' url must be https:// (it carries a bearer token)", file=sys.stderr)
-            sys.exit(EXIT_UNRESOLVED_ENV)
-        token = os.environ.get(hook["token_env"], "")
-        if not token:
-            print(f"Error: {hook['token_env']} is not set (webhook '{hook['name']}')", file=sys.stderr)
-            sys.exit(EXIT_UNRESOLVED_ENV)
-        params = {
-            "name": hook["name"],
-            "type": "webhook",
-            "isDefault": False,
-            "webhookURL": hook["url"],
-            "webhookContentType": "json",
-            "webhookAdditionalHeaders": json.dumps({"Authorization": f"Bearer {token}"}),
-        }
-        current = live.get(hook["name"])
-        if current is None:
-            plan.append(("create", None, params))
-            continue
-        # uptime-kuma-api flattens the provider's config into the top-level dict.
-        cfg = current
-        wanted = (params["webhookURL"], params["webhookContentType"], json.loads(params["webhookAdditionalHeaders"]), params["isDefault"])
-        actual = (cfg.get("webhookURL"), cfg.get("webhookContentType"), json.loads(cfg.get("webhookAdditionalHeaders") or "{}"), bool(current.get("isDefault")))
-        if wanted != actual:
-            plan.append(("update", current["id"], params))
-    return plan
-
-
 def plan_ntfy_providers(api: UptimeKumaApi, config: dict) -> list:
     """Validate `settings.ntfy` and plan the provider writes; mutates nothing.
 
-    Same plan shape and guarantees as plan_webhook_providers. An entry is
+    Mutates nothing; the caller applies the plan. An entry is
     {name, url, topic, token_env, priority (1-5, default 4)}; the access token comes
     from the env var `token_env` and never enters the YAML. `url` may be http://: the
     in-docker network address keeps the token on the host.
@@ -437,7 +392,22 @@ def index_monitors_by_name(monitors: list) -> dict:
     return by_name
 
 
-def sync_monitors(api: UptimeKumaApi, config: dict, dry_run: bool = False, delete_orphans: bool = False) -> int:
+def orphan_deletion_refusal(required: list, loaded: list):
+    """Why orphans must not be deleted, or None.
+
+    A run deletes what its config does not name, so every file it expects has
+    to have loaded: a run that lost one would delete that file's monitors.
+    """
+    if not required:
+        return "orphan deletion refused: no --require-config given (make uk-delete-orphans names the config files)"
+    loaded_paths = {os.path.abspath(p) for p in loaded}
+    missing = [p for p in required if os.path.abspath(p) not in loaded_paths]
+    if missing:
+        return "orphan deletion refused: expected config not loaded: " + ", ".join(missing)
+    return None
+
+
+def sync_monitors(api: UptimeKumaApi, config: dict, dry_run: bool = False, delete_orphans: bool = False, orphan_refusal: str | None = None) -> int:
     """Sync monitors from config to Uptime Kuma; returns the number of failed writes.
 
     A failing write is reported and the run goes on, so one bad monitor cannot
@@ -449,7 +419,7 @@ def sync_monitors(api: UptimeKumaApi, config: dict, dry_run: bool = False, delet
     cloudflare_header = config.get("settings", {}).get("cloudflare_bypass_header", {})
 
     direct_names, watchers = plan_routes(config)
-    provider_plan = plan_webhook_providers(api, config) + plan_ntfy_providers(api, config)
+    provider_plan = plan_ntfy_providers(api, config)
     notifications = api.get_notifications()
 
     # `settings.notifications` is the declared provider set; the live set must
@@ -567,9 +537,11 @@ def sync_monitors(api: UptimeKumaApi, config: dict, dry_run: bool = False, delet
                 print(f"  [CREATE] {name}")
             else:
                 try:
-                    # The name is the identity: re-read right before the add, so a
-                    # slow Kuma that finished an earlier add after its ack timed out
-                    # (or another writer) cannot get a second monitor of this name.
+                    # The name is the identity: refresh Kuma's list, then re-read it
+                    # right before the add, so a monitor created after login (a slow
+                    # ack, another writer) is seen. The library caches the list until a
+                    # monitorList event, which Kuma 2 does not send after an add.
+                    api._call("getMonitorList")
                     already = next((m for m in api.get_monitors() if m["name"] == name), None)
                     if already is not None:
                         errors += 1
@@ -624,6 +596,9 @@ def sync_monitors(api: UptimeKumaApi, config: dict, dry_run: bool = False, delet
         if dry_run:
             return errors
         if delete_orphans or sys.stdin.isatty():
+            if orphan_refusal:
+                print(f"\n  {orphan_refusal}; nothing deleted.")
+                return errors + 1
             if not delete_orphans:
                 print("\nDelete these orphaned monitors? [y/N] ", end="", flush=True)
                 answer = input().strip().lower()
@@ -639,84 +614,8 @@ def sync_monitors(api: UptimeKumaApi, config: dict, dry_run: bool = False, delet
                     errors += 1
                     print(f"  Failed to delete {name} (id={mid}): {e}")
         else:
-            print("\n  (no interactive terminal — run sync.py directly or use --delete-orphans)")
+            print("\n  (no interactive terminal — delete them with make uk-delete-orphans on homelab)")
     return errors
-
-
-def export_monitors(api: UptimeKumaApi, output_path: str):
-    """Export current monitors to YAML format."""
-    monitors = api.get_monitors()
-
-    # Group monitors by parent
-    groups = {}
-    root_monitors = []
-
-    for m in monitors:
-        if m.get("parent") is None:
-            if m["type"] == "group":
-                groups[m["id"]] = {"config": m, "children": []}
-            else:
-                root_monitors.append(m)
-        else:
-            parent_id = m["parent"]
-            if parent_id in groups:
-                groups[parent_id]["children"].append(m)
-
-    # Build YAML structure
-    output = {
-        "settings": {
-            "defaults": {
-                "interval": 60,
-                "timeout": 90,
-                "maxretries": 3,
-                "retry_interval": 60,
-                "accepted_statuscodes": ["200-299"],
-            },
-            "cloudflare_bypass_header": {
-                "X-Uptime-Monitor": "${UPTIME_MONITOR_TOKEN}"
-            }
-        },
-        "groups": []
-    }
-
-    def monitor_to_yaml(m: dict) -> dict:
-        """Convert monitor dict to YAML-friendly format."""
-        result = {
-            "name": m["name"],
-            "type": m["type"],
-        }
-        if m.get("url") and m["url"] != "https://":
-            result["url"] = m["url"]
-        if m.get("docker_container"):
-            result["docker_container"] = m["docker_container"]
-        if m.get("keyword"):
-            result["keyword"] = m["keyword"]
-        if m.get("interval"):
-            result["interval"] = m["interval"]
-        if m.get("timeout"):
-            result["timeout"] = m["timeout"]
-        # 0 is meaningful (alert on the first miss) and falsy — test for None,
-        # or an exported monitor round-trips back to the default of 3.
-        if m.get("maxretries") is not None:
-            result["maxretries"] = m["maxretries"]
-        if m.get("resendInterval"):
-            result["resend_interval"] = m["resendInterval"]
-        if m.get("dns_resolve_type") == "AAAA":
-            result["ip_family"] = 6
-        return result
-
-    for group_id, group_data in groups.items():
-        group_config = {
-            "name": group_data["config"]["name"],
-            "interval": group_data["config"].get("interval", 200),
-            "monitors": [monitor_to_yaml(m) for m in group_data["children"]]
-        }
-        output["groups"].append(group_config)
-
-    with open(output_path, "w") as f:
-        yaml.dump(output, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
-
-    print(f"Exported {len(monitors)} monitors to {output_path}")
 
 
 def format_error(e: BaseException) -> str:
@@ -789,8 +688,8 @@ def connect_and_login(url: str, username: str, password: str, timeout: float) ->
 def main():
     parser = argparse.ArgumentParser(description="Sync Uptime Kuma monitors from YAML config")
     parser.add_argument("--dry-run", action="store_true", help="Show what would change without making changes")
-    parser.add_argument("--export", action="store_true", help="Export current monitors to YAML")
-    parser.add_argument("--delete-orphans", action="store_true", help="Delete orphaned monitors without prompting")
+    parser.add_argument("--delete-orphans", action="store_true", help="Delete orphaned monitors without prompting; refused unless every --require-config file loaded")
+    parser.add_argument("--require-config", action="append", default=[], metavar="PATH", help="A config file this run must load before it may delete orphans; repeatable (make uk-delete-orphans passes both homelab config files)")
     parser.add_argument("--config", default="uptime-kuma/monitors.yaml", help="Path to monitors.yaml")
     parser.add_argument("--extra-config", action="append", default=[], help="Path to additional monitors.yaml to merge in (e.g. from homelab-private); repeatable, merged in order, a missing file is skipped")
     parser.add_argument("--url", default="http://localhost:3010", help="Uptime Kuma URL")
@@ -807,8 +706,8 @@ def main():
         print("Error: UPTIME_KUMA_PASSWORD environment variable required")
         sys.exit(1)
 
-    # Connect and log in (retrying), then run. `api` stays None when every
-    # attempt failed, so `finally` never touches a half-built client.
+    # Connect and log in (retrying), then run. api stays None when every
+    # attempt failed, so finally never touches a half-built client.
     print(f"Connecting to {args.url}...")
     api = None
 
@@ -816,54 +715,59 @@ def main():
         api = connect_and_login(args.url, username, password, args.timeout)
         print("Connected successfully")
 
-        if args.export:
-            export_monitors(api, args.config + ".exported")
-        else:
-            # Collected across BOTH config files and checked once, below — a
-            # per-file check would let the public config pass while the private
-            # one still writes empty values.
-            unresolved = set()
-            config = load_config(args.config, unresolved)
-            for extra_path in args.extra_config:
-                if not Path(extra_path).exists():
-                    print(f"WARNING: extra config not found, skipped: {extra_path}", file=sys.stderr)
-                    continue
-                extra = load_config(extra_path, unresolved)
-                # Merge groups: append monitors into matching groups, add new groups
-                main_by_name = {g["name"]: g for g in config.get("groups", [])}
-                for group in extra.get("groups", []):
-                    if group["name"] in main_by_name:
-                        main_by_name[group["name"]]["monitors"] = (
-                            main_by_name[group["name"]].get("monitors", [])
-                            + group.get("monitors", [])
-                        )
-                    else:
-                        config.setdefault("groups", []).append(group)
-                print(f"Merged extra config from {extra_path}")
+        # Collected across BOTH config files and checked once, below — a
+        # per-file check would let the public config pass while the private
+        # one still writes empty values.
+        unresolved = set()
+        config = load_config(args.config, unresolved)
+        loaded = [args.config]
+        for extra_path in args.extra_config:
+            if not Path(extra_path).exists():
+                print(f"WARNING: extra config not found, skipped: {extra_path}", file=sys.stderr)
+                continue
+            extra = load_config(extra_path, unresolved)
+            loaded.append(extra_path)
+            # Merge groups: append monitors into matching groups, add new groups
+            main_by_name = {g["name"]: g for g in config.get("groups", [])}
+            for group in extra.get("groups", []):
+                if group["name"] in main_by_name:
+                    main_by_name[group["name"]]["monitors"] = (
+                        main_by_name[group["name"]].get("monitors", [])
+                        + group.get("monitors", [])
+                    )
+                else:
+                    config.setdefault("groups", []).append(group)
+            print(f"Merged extra config from {extra_path}")
 
-            # Abort before anything mutating — including under --dry-run, which is
-            # the pre-flight and so has to catch this too. SystemExit is not an
-            # Exception, so the handler below can't swallow it; `finally` still
-            # disconnects cleanly.
-            if unresolved:
-                print(
-                    "\nError: unresolved environment variables in the monitor config:",
-                    file=sys.stderr,
-                )
-                for var_name in sorted(unresolved):
-                    print(f"  - {var_name}", file=sys.stderr)
-                print(
-                    "\nEvery ${VAR} would have been written to live monitors as an empty\n"
-                    "string. Nothing was changed. Run via `make uk-sync` (or `make\n"
-                    "uk-dry-run`), which wraps this in `op run --env-file=.env.tpl`.",
-                    file=sys.stderr,
-                )
-                sys.exit(EXIT_UNRESOLVED_ENV)
+        # Abort before anything mutating — including under --dry-run, which is
+        # the pre-flight and so has to catch this too. SystemExit is not an
+        # Exception, so the handler below can't swallow it; finally still
+        # disconnects cleanly.
+        if unresolved:
+            print(
+                "\nError: unresolved environment variables in the monitor config:",
+                file=sys.stderr,
+            )
+            for var_name in sorted(unresolved):
+                print(f"  - {var_name}", file=sys.stderr)
+            print(
+                "\nEvery ${VAR} would have been written to live monitors as an empty\n"
+                "string. Nothing was changed. Run via 'make uk-sync' (or 'make\n"
+                "uk-dry-run'), which wraps this in 'op run --env-file=.env.tpl'.",
+                file=sys.stderr,
+            )
+            sys.exit(EXIT_UNRESOLVED_ENV)
 
-            failed = sync_monitors(api, config, dry_run=args.dry_run, delete_orphans=args.delete_orphans)
-            if failed:
-                print(f"\nError: {failed} write(s) failed, see [ERROR] lines above", file=sys.stderr)
-                sys.exit(1)
+        # Refused before any write, so a flag run that lost a config deletes nothing.
+        refusal = orphan_deletion_refusal(args.require_config, loaded)
+        if args.delete_orphans and refusal:
+            print(f"\nError: {refusal}. Nothing was changed.", file=sys.stderr)
+            sys.exit(1)
+
+        failed = sync_monitors(api, config, dry_run=args.dry_run, delete_orphans=args.delete_orphans, orphan_refusal=refusal)
+        if failed:
+            print(f"\nError: {failed} write(s) failed, see [ERROR] lines above", file=sys.stderr)
+            sys.exit(1)
 
     except Exception as e:
         print(f"Error: {format_error(e)}", file=sys.stderr)

@@ -84,7 +84,7 @@ FAKE_KUMA_STATE = {
 }
 
 # Calls sync.py only makes once it is actually mutating/reading live monitor
-# state (inside sync_monitors() or export_monitors()) — never on the
+# state (inside sync_monitors()) — never on the
 # guard-abort path. "login"/"disconnect"/"__init__" are excluded: main()
 # calls those unconditionally, before the guard even runs.
 API_TOUCHING_METHODS = {
@@ -153,6 +153,7 @@ class FakeUptimeKumaApi:
         # Recorded so a test can prove --timeout reaches the client constructor.
         FAKE_KUMA_STATE["timeouts"].append(timeout)
         self.timeout = timeout
+        self._monitor_cache = []
 
     def login(self, username, password):
         FAKE_KUMA_STATE["calls"].append(("login", username))
@@ -164,6 +165,8 @@ class FakeUptimeKumaApi:
         # A rejected login: UptimeKumaException, which sync.py must NOT retry.
         if FAKE_KUMA_STATE["login_fail"]:
             raise FakeUptimeKumaException("fake login rejection (simulated, no real network)")
+        # Like the library: the list is read at login, then only a getMonitorList refreshes it.
+        self._monitor_cache = list(FAKE_KUMA_STATE["monitors"])
 
     def disconnect(self):
         FAKE_KUMA_STATE["calls"].append(("disconnect",))
@@ -183,7 +186,13 @@ class FakeUptimeKumaApi:
 
     def get_monitors(self):
         FAKE_KUMA_STATE["calls"].append(("get_monitors",))
-        return list(FAKE_KUMA_STATE["monitors"])
+        return list(self._monitor_cache)
+
+    def _call(self, event, data=None):
+        FAKE_KUMA_STATE["calls"].append(("_call", event))
+        if event == "getMonitorList":
+            self._monitor_cache = list(FAKE_KUMA_STATE["monitors"])
+        return {"ok": True}
 
     def add_monitor(self, **kwargs):
         FAKE_KUMA_STATE["calls"].append(("add_monitor", kwargs.get("name")))
@@ -522,37 +531,63 @@ def test_collection_spans_both_config_files():
 
 
 # =============================================================================
-# 6. --export is unaffected — bypasses substitution by design, re-emits a
-#    literal ${UPTIME_MONITOR_TOKEN}, must not abort on unset vars.
+# 6. Orphan deletion runs only when every --require-config file loaded: a run
+#    that lost a config would list its monitors as orphans and delete them.
 # =============================================================================
 
 
-def test_export_unaffected():
+def test_orphan_deletion_requires_loaded_configs():
     failures = []
+    fixture = PLAIN_FIXTURE.format(mtype="http")
+    live = [{"id": 5, "name": "TestGroup"}, {"id": 6, "name": "plain-mon"}, {"id": 42, "name": "gone-mon"}]
     with tempfile.TemporaryDirectory() as td:
-        cfg = str(Path(td) / "monitors.yaml")  # deliberately does not exist
-        rc, out, err = run_main(["--config", cfg, "--export"], unset_vars=[])
-
-        if rc != 0:
-            failures.append(f"--export aborted unexpectedly: rc={rc} "
-                             f"stdout={out!r} stderr={err!r}")
-        exported = Path(cfg + ".exported")
-        if not exported.exists():
-            failures.append(f"expected export output at {exported}, not found")
-        else:
-            body = exported.read_text()
-            if "${UPTIME_MONITOR_TOKEN}" not in body:
-                failures.append(
-                    f"export no longer re-emits the literal "
-                    f"${{UPTIME_MONITOR_TOKEN}} placeholder: {body[:300]!r}")
-        touching = {c[0] for c in api_touching_calls()}
-        if touching - {"get_monitors"}:
-            failures.append(f"export reached unexpected API calls: {touching!r}")
-
-    total = 1
-    return total, (total if not failures else 0), failures
+        cfg = write_yaml(Path(td), "monitors.yaml", fixture)
+        absent = str(Path(td) / "private.yaml")
+        cases = [
+            ("no --require-config", ["--delete-orphans"], False),
+            ("required file absent", ["--delete-orphans", "--require-config", absent], False),
+            ("required extra config absent", ["--delete-orphans", "--extra-config", absent, "--require-config", absent], False),
+            ("every required file loaded", ["--delete-orphans", "--require-config", cfg], True),
+        ]
+        for label, extra, allowed in cases:
+            rc, out, err = run_main(["--config", cfg] + extra, monitors=live)
+            deleted = [c for c in FAKE_KUMA_STATE["calls"] if c[0] == "delete_monitor"]
+            added = [c for c in FAKE_KUMA_STATE["calls"] if c[0] == "add_monitor"]
+            if allowed:
+                if rc != 0 or deleted != [("delete_monitor", 42)]:
+                    failures.append(f"{label}: expected gone-mon deleted: rc={rc} deleted={deleted!r} err={err!r}")
+            elif rc == 0 or deleted or added:
+                failures.append(f"{label}: must refuse with nothing written: rc={rc} calls={FAKE_KUMA_STATE['calls']!r}")
+    total = len(cases)
+    return total, total - len(failures), failures
 
 
+def test_monitor_added_after_login_is_found():
+    """The library caches the list read at login. A monitor created after login
+    must be found by the re-read before the add (getMonitorList refreshes it)."""
+    failures = []
+    fixture = PLAIN_FIXTURE.format(mtype="http")
+    original_login = FakeUptimeKumaApi.login
+
+    def login_then_add_elsewhere(self, username, password):
+        original_login(self, username, password)
+        FAKE_KUMA_STATE["monitors"].append({"id": 77, "name": "plain-mon"})
+
+    with tempfile.TemporaryDirectory() as td:
+        cfg = write_yaml(Path(td), "monitors.yaml", fixture)
+        FakeUptimeKumaApi.login = login_then_add_elsewhere
+        try:
+            rc, out, err = run_main(["--config", cfg])
+        finally:
+            FakeUptimeKumaApi.login = original_login
+    if ("add_monitor", "plain-mon") in FAKE_KUMA_STATE["calls"]:
+        failures.append(f"monitor created after login was added again: calls={FAKE_KUMA_STATE['calls']!r}")
+    if rc != 1 or "already exists (id=77)" not in out:
+        failures.append(f"a monitor created after login must be refused loudly: rc={rc} out={out!r}")
+    return 2, 2 - len(failures), failures
+
+
+# =============================================================================
 # =============================================================================
 # 7. Exit code 2 is distinct from the failure modes it must not be confused
 #    with (missing password, Kuma login failure) — both are 1, not 2.
@@ -725,80 +760,15 @@ def test_notification_set_guard():
     return len(cases) + 1, passed, failures
 
 
-WEBHOOK_FIXTURE = """\
-settings:
-  defaults: {}
-  notifications:
-    - ntfy - Alerts
-    - Hook
-  webhooks:
-    - name: Hook
-      url: https://hook.example.com/ingest
-      token_env: TEST_HOOK_TOKEN
-groups:
-  - name: TestGroup
-    monitors:
-      - name: test-monitor
-        type: http
-        url: http://example.local/
-"""
-
-
-def test_webhook_provider_convergence():
+def test_provider_drift_aborts_before_writes():
     failures = []
-    live_ntfy = {"id": 2, "name": "ntfy - Alerts"}
     with tempfile.TemporaryDirectory() as td:
-        cfg = write_yaml(Path(td), "monitors.yaml", WEBHOOK_FIXTURE)
-        env = {"TEST_HOOK_TOKEN": "s3cret"}
-
-        rc, out, err = run_main(["--config", cfg], set_vars=env, notifications=[live_ntfy])
-        if rc != 0 or ("add_notification", "Hook") not in FAKE_KUMA_STATE["calls"]:
-            failures.append(f"missing webhook not created: rc={rc} err={err!r}")
-        if "s3cret" in out + err:
-            failures.append("token leaked to output")
-
-        rc, out, err = run_main(["--config", cfg, "--dry-run"], set_vars=env, notifications=[live_ntfy])
-        if rc != 0 or any(c[0] == "add_notification" for c in FAKE_KUMA_STATE["calls"]):
-            failures.append(f"dry-run created or aborted: rc={rc} err={err!r}")
-
-        rc, out, err = run_main(["--config", cfg], unset_vars=["TEST_HOOK_TOKEN"], notifications=[live_ntfy])
-        if rc != 2 or any(c[0] in ("add_notification", "add_monitor") for c in FAKE_KUMA_STATE["calls"]):
-            failures.append(f"missing token env did not abort before mutation: rc={rc}")
-
-        stale = {"id": 3, "name": "Hook", "config": "{}"}
-        rc, out, err = run_main(["--config", cfg], set_vars=env, notifications=[live_ntfy, stale])
-        if ("edit_notification", 3) not in FAKE_KUMA_STATE["calls"]:
-            failures.append("drifted webhook not updated")
-
-        # Same URL/headers but a different content type is drift, not converged.
-        import json as _json
-        cfg_ok = {"webhookURL": "https://hook.example.com/ingest", "webhookContentType": "form-data",
-                  "webhookAdditionalHeaders": _json.dumps({"Authorization": "Bearer s3cret"})}
-        drifted = {"id": 3, "name": "Hook", "isDefault": False, **cfg_ok}
-        rc, out, err = run_main(["--config", cfg], set_vars=env, notifications=[live_ntfy, drifted])
-        if ("edit_notification", 3) not in FAKE_KUMA_STATE["calls"]:
-            failures.append("content-type drift not updated")
-
-        # Header key order / whitespace is not drift.
-        cfg_ok["webhookContentType"] = "json"
-        cfg_ok["webhookAdditionalHeaders"] = '{ "Authorization":  "Bearer s3cret" }'
-        same = {"id": 3, "name": "Hook", "isDefault": False, **cfg_ok}
-        rc, out, err = run_main(["--config", cfg], set_vars=env, notifications=[live_ntfy, same])
-        if any(c[0] == "edit_notification" for c in FAKE_KUMA_STATE["calls"]):
-            failures.append("re-serialized headers reported as drift")
-
-        # http:// is refused; no write happens; the token is not echoed.
-        bad = write_yaml(Path(td), "bad.yaml", WEBHOOK_FIXTURE.replace("https://hook", "http://hook"))
-        rc, out, err = run_main(["--config", bad], set_vars=env, notifications=[live_ntfy])
-        if rc != 2 or "s3cret" in out + err or any(c[0] == "add_notification" for c in FAKE_KUMA_STATE["calls"]):
-            failures.append(f"http url not refused cleanly: rc={rc}")
-
-        # Provider-set drift aborts before any webhook write.
-        rc, out, err = run_main(["--config", cfg], set_vars=env,
-                                notifications=[live_ntfy, {"id": 9, "name": "Pushover", "config": "{}"}])
+        cfg = write_yaml(Path(td), "monitors.yaml", NTFY_FIXTURE)
+        rc, out, err = run_main(["--config", cfg], set_vars={"TEST_NTFY_TOKEN": "t0ken"},
+                                notifications=[{"id": 9, "name": "Pushover", "config": "{}"}])
         if rc != 3 or any(c[0] in ("add_notification", "edit_notification") for c in FAKE_KUMA_STATE["calls"]):
-            failures.append(f"webhook written before the drift guard: rc={rc}")
-    return 8, 8 - len(failures), failures
+            failures.append(f"provider drift did not abort before a write: rc={rc} calls={FAKE_KUMA_STATE['calls']!r}")
+    return 1, 1 - len(failures), failures
 
 
 NTFY_FIXTURE = """\
@@ -1301,13 +1271,13 @@ GROUPS = [
     ("3. --dry-run aborts too", test_dry_run_aborts_too),
     ("4. resolved env does NOT abort", test_resolved_environment_does_not_abort),
     ("5. collection spans both config files", test_collection_spans_both_config_files),
-    ("6. --export is unaffected", test_export_unaffected),
+    ("6. orphan deletion needs the loaded configs", test_orphan_deletion_requires_loaded_configs),
     ("7. exit 2 distinct from other failures", test_exit_code_distinct_from_other_failures),
     ("8a. real configs — no stray literals", test_real_configs_have_no_stray_literals),
     ("8b. synthetic non-env literal documented", test_synthetic_non_env_literal_would_abort),
     ("9a. notification set guard", test_notification_set_guard),
     ("9b. real config declares notifications", test_real_config_declares_notifications),
-    ("9c. webhook provider convergence", test_webhook_provider_convergence),
+    ("9c. provider drift aborts before writes", test_provider_drift_aborts_before_writes),
     ("9d. ntfy provider convergence", test_ntfy_provider_convergence),
     ("10. --timeout reaches the client", test_timeout_flag_reaches_client),
     ("11. rejected login is not retried", test_auth_failure_is_not_retried),
@@ -1319,6 +1289,7 @@ GROUPS = [
     ("16. sync fidelity", test_sync_fidelity),
     ("17. push pause state", test_push_pause_state),
     ("18. no duplicate adds", test_no_duplicate_adds),
+    ("18b. monitor added after login is found", test_monitor_added_after_login_is_found),
 ]
 
 
