@@ -1,7 +1,9 @@
 title: "The monitor sync cannot delete monitors of a file it did not load"
 kind: chore
 prio: 10
-after: [sw-homelab-monitors]
+after: [ sw-homelab-monitors ]
+issue: 11196
+outcome: done
 facts:
   why: |-
     - Orphan deletion trusts the files it was given: a run without the extra config files lists their monitors as orphans and can delete them with history and push tokens (uptime-kuma/sync.py:619).
