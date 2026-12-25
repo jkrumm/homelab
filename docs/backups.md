@@ -283,8 +283,16 @@ b2 ls --recursive --versions --long b2://jkrumm/backups/homelab/restic   # hide 
 b2 file unhide "b2://jkrumm/<full file name>"          # once per hidden file
 ```
 
-A file overwritten by a newer version instead: delete the bad version by its id
-(`b2 rm --versions`, check its help first) so the older one is current again. Afterwards
+A file overwritten by a newer version instead: take the file id of the bad version from the
+listing and delete only that one, so the older one is current again. Never `--versions` on the
+file name: that deletes every version, the good one too.
+
+```bash
+b2 rm --dry-run b2id://<file id>   # must list one file
+b2 rm b2id://<file id>
+```
+
+Afterwards
 `make restic-check-subset` or a full `restic check --read-data-subset`. Not rehearsed.
 
 ## Rewiring after a loss of the monitor data

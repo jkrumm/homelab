@@ -38,6 +38,8 @@ watchdog logs an error and exits, it installs nothing.
 
 **Key containers checked:** `caddy`, `cloudflared`, `uptime-kuma`
 
+**Docker that answers nothing:** `docker ps` and `docker inspect` get 30 s (`HEALTH_CHECK_TIMEOUT`), `docker restart` 120 s (`CONTAINER_RESTART_TIMEOUT`). No answer counts as a failed container, so the run reaches the repair. `compose up -d` has no limit.
+
 **Critical HDD directories checked:** none (the HDD check is mount, writability and I/O only; the only directory it used to check, the Beszel data directory, was retired with Beszel, Issue 2102)
 
 **CPU temperature:** `check_thermal` runs first in every watchdog run, on every path (it never fails the run). It appends the coretemp package reading to `thermal_samples` in the state dir, keeps the last three, and queues one "CPU hot" notification when their mean reaches 90 °C and one "cool again" when it falls below 85 °C. Fewer than three samples (fresh state dir, a reboot does not clear them) and an unreadable sensor do nothing. Beszel no longer alerts on temperature (no hysteresis; `docs/decisions.md`).
@@ -370,7 +372,7 @@ A run without credentials that raised the state leaves `escalated_without_creden
 failing run with credentials then starts the ladder again at 0: the skipped rungs must not count
 towards a reboot, and the Docker restart now includes compose.
 
-The first run with credentials makes up for a skipped VPN restore: once the disk is mounted and Docker is healthy, it removes `vpn_restore_pending` and runs `vpn-cycle.sh --no-build` (900 s), unless gluetun already runs healthy. It is one attempt, and a failed cycle leaves homelab-private's sentinel.
+The first run with credentials makes up for a skipped VPN restore: once the disk is mounted and Docker is healthy, it removes `vpn_restore_pending` and runs `vpn-cycle.sh --no-build` (900 s), unless gluetun runs healthy and qbittorrent runs. A daemon restart without credentials notes the restore before it calls `systemctl`, so a failed restart keeps it. It is one attempt, and a failed cycle leaves homelab-private's sentinel: the message says to run `make up` there. Exit 75 (another cycle holds the lock) is logged, without a message.
 
 A hold at state 3 still allows one daemon restart: when the internet is back and Docker or the internal monitor is down, the run restarts the daemon once, then holds. Such a hold can come from a lost internet alone. Any restart without credentials sets the marker `restarted_without_credentials`, which is removed at state 0.
 

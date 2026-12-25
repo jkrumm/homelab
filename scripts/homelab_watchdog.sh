@@ -40,6 +40,7 @@ readonly EXTERNAL_MONITOR_POLL_INTERVAL=60
 # external check removes it
 readonly EXTERNAL_HOLD_FILE="${STATE_DIR}/external_monitor_hold"
 readonly TAILSCALE_STATUS_TIMEOUT=15
+readonly CONTAINER_RESTART_TIMEOUT=120
 readonly OP_TIMEOUT=20  # op whoami / op read only, never `op run`: it would cut a compose start
 # Set when a run without credentials raised the state: it skipped rungs, so the first run
 # with credentials starts the ladder again
@@ -476,7 +477,8 @@ check_docker_health() {
     local failed_containers=()
 
     for container in "${key_containers[@]}"; do
-        if ! docker ps --filter "name=$container" --filter "status=running" \
+        # No answer within the limit counts as a failed container
+        if ! timeout "$HEALTH_CHECK_TIMEOUT" docker ps --filter "name=$container" --filter "status=running" \
              --format "{{.Names}}" | grep "^$container$" > /dev/null; then
             failed_containers+=("$container")
         fi
@@ -650,9 +652,9 @@ hdd_fstab_device() {
 # compose up and never Docker itself: the other containers keep running.
 hdd_reattach_containers() {
     local ids listing line name policy sources failed=""
-    ids=$(docker ps -aq) || ids=""
+    ids=$(timeout "$HEALTH_CHECK_TIMEOUT" docker ps -aq) || ids=""
     # shellcheck disable=SC2086  # one argument per container id
-    listing=$([[ -z "$ids" ]] || docker inspect -f '{{.Name}}|{{.HostConfig.RestartPolicy.Name}}{{range .Mounts}}|{{.Source}}{{end}}' $ids) || true
+    listing=$([[ -z "$ids" ]] || timeout "$HEALTH_CHECK_TIMEOUT" docker inspect -f '{{.Name}}|{{.HostConfig.RestartPolicy.Name}}{{range .Mounts}}|{{.Source}}{{end}}' $ids) || true
     if [[ -z "$listing" ]]; then
         log "⚠️ Could not list containers - none restarted after the remount"
         notify "⚠️ Containers Not Restarted" "The HDD is back, but Docker listed no containers: restart the ones with HDD mounts by hand"
@@ -669,7 +671,7 @@ hdd_reattach_containers() {
             continue
         fi
         log "Restarting $name (mounts $HDD_MOUNT_POINT)"
-        docker restart "$name" >> "$LOG_FILE" 2>&1 || failed+=" $name"
+        timeout "$CONTAINER_RESTART_TIMEOUT" docker restart "$name" >> "$LOG_FILE" 2>&1 || failed+=" $name"
     done <<<"$listing"
 
     if [[ -n "$failed" ]]; then
@@ -696,7 +698,7 @@ restart_pending_backup_container() {
         log "restic still running - $BACKUP_CONTAINER restart stays pending"
         return 0
     fi
-    if docker restart "$BACKUP_CONTAINER" >> "$LOG_FILE" 2>&1; then
+    if timeout "$CONTAINER_RESTART_TIMEOUT" docker restart "$BACKUP_CONTAINER" >> "$LOG_FILE" 2>&1; then
         rm -f "$BACKUP_RESTART_PENDING_FILE"
         log "Restarted $BACKUP_CONTAINER, which still held the mounts from before the remount"
     else
@@ -1008,18 +1010,25 @@ restore_vpn_stack() {
     fi
 
     log "Restoring homelab-private VPN stack..."
-    notify "🔄 VPN Restore" "Restoring the VPN stack via vpn-cycle.sh"
 
     # vpn-cycle.sh sources lib.sh which sets $DC="op run ... docker compose"
     # — no outer op wrapper needed (avoids double-wrapping + latency)
-    if timeout 900 bash "$HOMELAB_PRIVATE_VPN_CYCLE" --no-build; then
-        log "✅ VPN stack restored successfully"
-        notify "✅ VPN Restored" "homelab-private VPN stack back online"
-    else
-        local exit_code=$?
-        log "⚠️ VPN stack restore failed (exit $exit_code) — vpn-watchdog will handle recovery"
-        notify "⚠️ VPN Restore Failed" "vpn-cycle.sh failed — vpn-watchdog will retry"
-    fi
+    local exit_code=0
+    timeout 900 bash "$HOMELAB_PRIVATE_VPN_CYCLE" --no-build || exit_code=$?
+    case "$exit_code" in
+        0)
+            log "✅ VPN stack restored successfully"
+            notify "✅ VPN Restored" "homelab-private VPN stack back online"
+            ;;
+        75)
+            # vpn-cycle.sh could not get its lock: no cycle ran here, another one is at it
+            log "Another vpn-cycle.sh is running - it brings the VPN stack up"
+            ;;
+        *)
+            log "⚠️ VPN stack restore failed (exit $exit_code)"
+            notify "⚠️ VPN Restore Failed" "vpn-cycle.sh failed (exit $exit_code). The VPN stack may stay down: run make up in homelab-private"
+            ;;
+    esac
 }
 
 # Makes up for a VPN restore skipped without credentials. Waits for the disk as well: a cycle
@@ -1028,9 +1037,11 @@ restore_pending_vpn_stack() {
     [[ -f "$VPN_RESTORE_PENDING_FILE" ]] && have_credentials || return 0
     check_mount_integrity "false" && check_docker_health "false" || return 0
     rm -f "$VPN_RESTORE_PENDING_FILE"
-    local gluetun
-    gluetun=$(docker inspect -f '{{.State.Status}} {{.State.Health.Status}}' gluetun 2>/dev/null) || gluetun=""
-    [[ "$gluetun" != "running healthy" ]] || return 0
+    # No answer reads as not running, and the cycle runs
+    local gluetun qbittorrent
+    gluetun=$(timeout "$HEALTH_CHECK_TIMEOUT" docker inspect -f '{{.State.Status}} {{.State.Health.Status}}' gluetun 2>/dev/null) || gluetun=""
+    qbittorrent=$(timeout "$HEALTH_CHECK_TIMEOUT" docker inspect -f '{{.State.Status}}' qbittorrent 2>/dev/null) || qbittorrent=""
+    [[ "$gluetun" != "running healthy" || "$qbittorrent" != "running" ]] || return 0
     restore_vpn_stack
 }
 
@@ -1052,7 +1063,8 @@ restart_docker_services() {
     log "Restarting Docker services..."
     docker_restart_allowed || return 1
     # Before the call: a restart that fails is still the one the hold at state 3 allows
-    have_credentials || touch "$OFFLINE_RESTART_FILE"
+    # The VPN restore is noted here too: a later run may be the one that gets Docker up
+    have_credentials || touch "$OFFLINE_RESTART_FILE" "$VPN_RESTORE_PENDING_FILE"
 
     if systemctl restart docker; then
         log "Docker service restarted successfully"
@@ -1615,7 +1627,7 @@ analyze_failure_and_recover() {
         log "RECOVERY ACTION: Restarting external access services (cloudflared + caddy)"
         notify "🔄 External Access" "BetterStack reports down but internal healthy - restarting cloudflared + caddy"
 
-        docker restart cloudflared caddy 2>/dev/null || true
+        timeout "$CONTAINER_RESTART_TIMEOUT" docker restart cloudflared caddy 2>/dev/null || true
         sleep 30
 
         if check_external_monitor "false" "false"; then

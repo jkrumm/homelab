@@ -230,6 +230,7 @@ hang_guard() {
 timeout() {
   [[ "$*" != *vpn-cycle* ]] || call "vpn-cycle-timeout $1"
   shift
+  if [[ "$1 $2" == "docker ps" ]] && is docker hang; then return 124; fi
   if [[ "$1" == tailscale || "$1" == op ]] && is "$1" hang; then return 124; fi
   "$@"
 }
@@ -258,8 +259,11 @@ docker() {
   # The watchdog does not ask Docker for restic: a docker exec that never answers must hold nothing
   if [[ "$1" == exec ]]; then return 124; fi
   if [[ "$1" == inspect && "${*: -1}" == gluetun ]]; then cat "$W/gluetun"; return; fi
+  if [[ "$1" == inspect && "${*: -1}" == qbittorrent ]]; then cat "$W/qbittorrent"; return; fi
   if [[ "$1" == inspect ]]; then cat "$W/containers"; return; fi
   if [[ "$1" == ps ]]; then
+    # Without a limit the call never returns: end the whole run, also from inside a pipeline
+    if is docker hang; then call "UNBOUNDED docker ps"; kill "$$"; exit 99; fi
     if [[ "$2" == -q || "$2" == -aq ]]; then echo c0ffee; elif is docker 1; then echo "${3#name=}"; fi
     return 0
   fi
@@ -318,11 +322,11 @@ CHILD
 world() { local kv; for kv in "$@"; do echo "${kv#*=}" > "$W/${kv%%=*}"; done; }
 fresh() {
   rm -rf "${WATCHDOG_STATE_DIR:?}"/*
-  world op=1 disk=1 docker=1 internet=1 external=1 tailscale=1 restic=0 mountable=1 fsck=0 immutable=1 gluetun="exited unhealthy"
+  world op=1 disk=1 docker=1 internet=1 external=1 tailscale=1 restic=0 mountable=1 fsck=0 immutable=1 gluetun="exited unhealthy" qbittorrent=running vpnrc=0
   : > "$W/containers"
 }
 echo "/dev/null /mnt/hdd ext4 noauto 0 2" > "$TMP/fstab"
-printf '#!/usr/bin/env bash\necho "vpn-cycle $*" >> "$W/calls"\n' > "$TMP/vpn-cycle.sh"
+printf '#!/usr/bin/env bash\necho "vpn-cycle $*" >> "$W/calls"\nexit "$(cat "$W/vpnrc")"\n' > "$TMP/vpn-cycle.sh"
 chmod +x "$TMP/vpn-cycle.sh"
 VPN_CYCLE="$TMP/no-vpn-cycle.sh"
 RC=0
@@ -523,6 +527,12 @@ fresh; containers; touch "$flag"; world disk=0; run eval 'use_real; main'
 check "flagged, disk back: cleared" test ! -e "$flag"
 check "flagged, disk back: HDD containers restarted" called "docker restart samba"
 
+# A Docker that answers nothing must not stop the run
+fresh; world docker=hang; run
+check "docker ps hangs: run ends" ended
+check "docker ps hangs: Docker restarted in the first run" called "systemctl restart docker"
+check "docker ps hangs: no call without a limit" not called UNBOUNDED
+
 # A held step in a whole run: nothing restarts, the state stays
 fresh; world docker=0 restic=1; echo 3 > "$WATCHDOG_STATE_DIR/state"; run
 check "held cleanup: run ends" ended
@@ -563,6 +573,28 @@ world op=1 docker=1 disk=0; run
 check "disk gone: the VPN restore waits" not called vpn-cycle
 world disk=1; run
 check "disk back: the VPN restore runs" called "vpn-cycle --no-build"
+
+# A daemon restart that fails without credentials leaves the restore noted
+fresh; world op=0 docker=0
+run eval 'systemctl() { [[ "$1" == is-active ]] && return 0; call "systemctl $*"; return 1; }; main'
+world op=1 docker=1; run
+check "failed restart, both back: vpn-cycle once" test "$(count "vpn-cycle --no-build")" = 1
+run
+check "failed restart, the run after: no vpn-cycle" not called vpn-cycle
+
+# A healthy gluetun is not a running stack
+fresh; world gluetun="running healthy" qbittorrent=exited; touch "$WATCHDOG_STATE_DIR/vpn_restore_pending"; run
+check "gluetun healthy, qbittorrent stopped: one vpn-cycle" test "$(count "vpn-cycle --no-build")" = 1
+
+# Exit 75 of vpn-cycle: another cycle runs, which is no failure
+queue() { cat "$WATCHDOG_STATE_DIR/notification_queue" 2>/dev/null; }
+restore() { run eval 'load_credentials; restore_vpn_stack'; }
+fresh; world vpnrc=75; restore
+check "vpn-cycle exit 75: no message" not queued
+check "vpn-cycle exit 75: logged" logged "Another vpn-cycle.sh is running"
+fresh; world vpnrc=1; restore
+check "vpn-cycle failed: says to run make up" grep -q "make up in homelab-private" <(queue)
+check "vpn-cycle failed: promises no retry" not grep -q retry <(queue)
 VPN_CYCLE="$TMP/no-vpn-cycle.sh"
 
 # The flag is cleared by the local checks; the outside monitor alone does not keep it
