@@ -245,6 +245,10 @@ services:
     container_name: glance
     volumes:
       - ./config/glance.yml:/app/config/glance.yml:ro
+      # Disk usage for the server-stats widget: statfs on any directory reports its whole
+      # filesystem, so an empty one per disk is enough and no data enters the container.
+      - /home/jkrumm/ssd/.disk-probe:/home/jkrumm/ssd:ro
+      - /mnt/hdd/.disk-probe:/mnt/hdd:ro
       - /etc/timezone:/etc/timezone:ro
       - /etc/localtime:/etc/localtime:ro
     ports:

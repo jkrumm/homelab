@@ -17,6 +17,9 @@ emergency shell (2026-10-21). With the HDD absent, the immutable bare `/mnt/hdd`
 
 ## Key directories
 
+`.disk-probe/` sits empty at the root of `ssd/` and `/mnt/hdd`: Docker creates it, and Glance
+mounts it only to read each filesystem's usage.
+
 ```
 /home/jkrumm/
 ├── homelab/              # This repository

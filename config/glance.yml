@@ -31,10 +31,6 @@ pages:
                 url: https://free-planning-poker.com
                 same-tab: true
                 icon: https://free-planning-poker.com/favicon.ico
-              - title: SnowFinder
-                url: https://snow-finder.jkrumm.com
-                same-tab: true
-                icon: https://snow-finder.jkrumm.com/favicon.ico
 
           #          - type: custom-api
           #            title: Uptime Kuma
@@ -177,7 +173,6 @@ pages:
 
           - type: releases
             repositories:
-              - linuxserver/docker-[redacted]
               - glanceapp/glance
               - mietzen/porkbun-ddns
               - louislam/uptime-kuma
