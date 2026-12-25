@@ -43,6 +43,11 @@ cat > "$tmp/bin/curl" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$PUSHES"
 SH
+# GNU `sha256sum`, which macOS keeps in /sbin: not on every PATH there.
+cat > "$tmp/bin/sha256sum" <<'SH'
+#!/usr/bin/env bash
+exec shasum -a 256 "$@"
+SH
 chmod +x "$tmp/bin/"*
 
 mkdir -p "$tmp/home/.config/uptime-kuma"
@@ -65,7 +70,7 @@ fresh() {
   done
   mkdir -p "$dumps/20261224T021500Z"
   echo dump > "$dumps/20261224T021500Z/shared.dump"
-  (cd "$dumps/20261224T021500Z" && sha256sum shared.dump > SHA256SUMS)
+  (cd "$dumps/20261224T021500Z" && "$tmp/bin/sha256sum" shared.dump > SHA256SUMS)
   for m in Dokumente Karakeep Hoerbuecher-state/config Buecher hermes-backup; do
     echo "dev $src/$m ext4 ro 0 0"
   done > "$case_dir/mounts"
