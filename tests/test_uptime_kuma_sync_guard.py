@@ -543,11 +543,13 @@ def test_orphan_deletion_requires_loaded_configs():
     with tempfile.TemporaryDirectory() as td:
         cfg = write_yaml(Path(td), "monitors.yaml", fixture)
         absent = str(Path(td) / "private.yaml")
+        extra_cfg = write_yaml(Path(td), "extra.yaml", "settings:\n  defaults: {}\ngroups: []\n")
         cases = [
             ("no --require-config", ["--delete-orphans"], False),
             ("required file absent", ["--delete-orphans", "--require-config", absent], False),
             ("required extra config absent", ["--delete-orphans", "--extra-config", absent, "--require-config", absent], False),
             ("every required file loaded", ["--delete-orphans", "--require-config", cfg], True),
+            ("existing extra config counts as loaded", ["--delete-orphans", "--extra-config", extra_cfg, "--require-config", extra_cfg, "--require-config", cfg], True),
         ]
         for label, extra, allowed in cases:
             rc, out, err = run_main(["--config", cfg] + extra, monitors=live)
