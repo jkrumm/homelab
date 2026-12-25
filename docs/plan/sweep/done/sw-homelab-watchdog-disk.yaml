@@ -1,7 +1,9 @@
 title: "A disk that comes back brings its containers back, and a recovery does not kill a backup"
 kind: chore
 prio: 20
-after: [sw-homelab-watchdog-offline]
+after: [ sw-homelab-watchdog-offline ]
+issue: 11047
+outcome: done
 facts:
   why: |-
     - A plain remount only mounts (scripts/homelab_watchdog.sh:546). When Docker already ran without the disk, the file services keep the empty directory they started on, and containers that bind subfolders stay down.
