@@ -362,7 +362,7 @@ was absent: `sudo ~/homelab/scripts/hdd-mountpoint-guard.sh`, then `make up`.
 2. Edit `/etc/fstab` to mount the `TRANSFER` partition at boot. Replace `6785-1A1C` with the UUID of your `TRANSFER` partition if it's different:
 
    ```bash
-   UUID=6785-1A1C /mnt/transfer exfat defaults,uid=1000,gid=1000 0 0
+   UUID=6785-1A1C /mnt/transfer exfat defaults,uid=1000,gid=1000,nofail,x-systemd.device-timeout=30s 0 0
    ```
 
 3. Mount immediately without rebooting:
