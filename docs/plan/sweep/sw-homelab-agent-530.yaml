@@ -1,0 +1,20 @@
+title: "The box keeps its metrics while the VPS cannot be reached"
+kind: chore
+prio: 10
+after: [dotfiles-private:sw-sec-homelab-proxy, sw-homelab-watchdog-disk]
+facts:
+  why: |-
+    The agent sends over a Cloudflare route and is built with the stock exporter (packages/host-agent/Dockerfile:12), which drops a batch on any status but 429, 502, 503 and 504. Cloudflare answers 530 while the origin is down, so the disk queue is never used, against docs/host-agent.md:39. The vps repo already patches the same exporter for the same reason (its agent/patch-exporter.sh). (second reader: confirmed)
+  what: |-
+    packages/host-agent/Dockerfile, packages/host-agent/patch-exporter.sh (new), docker-compose.yml, docs/host-agent.md.
+  change: |-
+    - Copy patch-exporter.sh and build from the manifest it writes; the waitfor stage stays.
+    - A new image tag in both services, because a plain deploy builds only a missing image.
+    - Correct the doc: which answers are retried.
+  acceptance: |-
+    - The image build prints the patched version; a local collector test against a server that answers 530, then 200, delivers the batch.
+    - `make check` passes; make host-agent-deploy runs and both services report.
+  decided: |-
+    - A copy of the script, not a shared image: two repos, one page of shell: the sweep's.
+  not: |-
+    Endpoint, key and collected metrics.

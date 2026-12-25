@@ -14,6 +14,8 @@ facts:
     - Force a fresh list before a create; the test's fake caches like the library.
     - Delete export_monitors, its flag, uk-export, its test and its doc lines.
     - One line in place of the drifted list of test suites.
+    - Delete the webhook provider path (sync.py:271): no config declares settings.webhooks; keep its one unique assertion, that a drift aborts before any write.
+    - docs/docker-operations.md:52 names restic-backup among the Watchtower opt-outs.
   acceptance: |-
     - Tests: orphan deletion without the extra files exits non-zero and deletes nothing; a monitor added after login is found.
     - `make check` and uk-dry-run pass with no change listed.

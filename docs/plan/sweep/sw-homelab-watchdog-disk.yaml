@@ -15,6 +15,8 @@ facts:
     - Before a Docker restart, cleanup or reboot: hold while restic runs, for a bounded number of runs, then go on.
     - Delete the two dead parts; name a missing fstab entry as such.
     - log() uses tee only on a terminal.
+    - analyze_failure_and_recover runs the same four checks twice in a row (lines 1211 and 1346): keep the first.
+    - Rewrite the ladder tables of docs/watchdog-behaviors.md (line 110) from the code: internet 0, 2, 3, reboot; Docker 0, 3, 4. Karakeep sits on the big disk, not the SSD (line 166).
   acceptance: |-
     - Stubbed tests for: remount with Docker up, reopen return codes, restart guard, reboot limit, flagged branch, the restic hold and its end.
     - `make check` passes. No test on the live disk.

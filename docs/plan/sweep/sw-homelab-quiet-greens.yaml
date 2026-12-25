@@ -1,0 +1,29 @@
+title: "Targets and checks that report success now fail when nothing was done or checked"
+kind: chore
+prio: 20
+after: [sw-homelab-audit-skill]
+facts:
+  why: |-
+    - `make caddy-reload` does not pull, though AGENTS.md says so (Makefile:213); `make restic-deploy` does not recreate, so a changed exclude file is not applied (Makefile:273). Both exit 0.
+    - The monitor preview is read as safe when its filtered output is empty (.claude/rules/uptime-kuma-monitors.md:115); a run that failed prints nothing the filter knows.
+    - verify-monitors.sh passes on Argo's last-known list when its link to Kuma is down (scripts/verify-monitors.sh:35).
+    - restic-check.sh goes green when the lock listing fails (scripts/restic-check.sh:86); the archive drill ends without a FAIL line when its folder is missing (scripts/weatherorb-archive-restore-check.sh:46).
+    - The bridge's health check matches its own shell (packages/proton-bridge/Dockerfile:44).
+    - The cron replay test runs without set -e (tests/test_setup_cron_replay.sh:9); one thermal case cannot fail (tests/test_watchdog_thermal.sh:51). (second reader: confirmed)
+  what: |-
+    Makefile, .claude/rules/uptime-kuma-monitors.md, scripts/verify-monitors.sh, scripts/restic-check.sh, scripts/weatherorb-archive-restore-check.sh, packages/proton-bridge/Dockerfile, tests/test_verify_monitors.sh, tests/test_setup_cron_replay.sh, tests/test_watchdog_thermal.sh.
+  change: |-
+    - caddy-reload pulls first; restic-deploy recreates, behind the idle guard.
+    - The rule asks for exit code 0 first, then reads the CREATE, ORPHANS, UPDATE and NOTIFY-DRIFT lines.
+    - A list that is not ready and older than five minutes by lastUpdatedAt fails; a short reconnect stays a note.
+    - A failed lock listing pushes down; the drill prints its die line.
+    - The health check matches each of the two listeners by its port. proton-bridge-login starts the daemon again also when the CLI fails (Makefile:183).
+    - The replay runs in a child bash with set -euo pipefail, plus a case with an unreadable crontab; the thermal case also asserts that no sample file exists.
+    - make check parses the collector and ntfy configs.
+  acceptance: |-
+    - A fixture or stub per point, red before.
+    - `make check` passes; make caddy-reload applies a commit made after the last pull.
+  decided: |-
+    - No pull in up or restart: the sweep's.
+  not: |-
+    Monitor values (sw-homelab-monitors).

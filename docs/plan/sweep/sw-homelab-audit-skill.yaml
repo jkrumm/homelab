@@ -9,12 +9,14 @@ facts:
     - BETTERSTACK_TOKEN in .env.tpl:74 has no reader. README.md:163 describes certificates, a session length and a migration that no longer apply.
     - scripts/weatherorb-accounts-restore-check.sh has no caller. (second reader: confirmed)
   what: |-
-    .claude/skills/audit/SKILL.md, .env.tpl, README.md, scripts/weatherorb-accounts-restore-check.sh, docs/s3.md, docs/backups.md, scripts/verify-monitors.sh.
+    .claude/skills/audit/SKILL.md, .env.tpl, README.md, scripts/weatherorb-accounts-restore-check.sh, docs/s3.md, docs/backups.md, docs/storage-layout.md, scripts/verify-monitors.sh.
   change: |-
     - `op read <ref> | ssh homelab 'sudo -S -p "" <cmd>'` in all three places.
     - verify-monitors.sh sends its bearer through a header file; docs/s3.md passes the key by variable name.
     - Local make uk-sync in the skill; drop the exemption.
     - Delete the env line, the stale README parts and the script; README points at docs/backups.md for backup targets.
+    - Audit repairs: cloudflared by `make restart svc=cloudflared` (`up -d` does nothing on a running container); the disk line names the guard script and the watchdog log.
+    - README.md:318: no recursive chown and chmod over the whole big disk (it opens every dump to all users); name the folders that need it. docs/storage-layout.md:36 gets the missing folders.
   acceptance: |-
     - No `echo` or literal of a password left in .claude or docs (grep in the Issue).
     - `make check` and make verify pass; the audit skill's three commands run once.

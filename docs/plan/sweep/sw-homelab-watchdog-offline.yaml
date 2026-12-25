@@ -7,16 +7,17 @@ facts:
     - load_credentials runs before every check and exits when `op whoami` or `op read` fails (scripts/homelab_watchdog.sh:101), so an outage or a spent 1Password budget stops all self-healing, silently at line 108.
     - A failed mount returns before the only Tailscale check (scripts/homelab_watchdog.sh:1591): with the disk gone, a wedged tailscaled, the only way in, is not restarted.
     - The "external monitor only" hold parks state 2 (scripts/homelab_watchdog.sh:1479), so the next real failure starts in the middle of its ladder: Docker cleanup or a network restart without the wait.
-    - verify_recovery can wait 3 x 3 x 420 s for the external monitor while it holds the lock (scripts/homelab_watchdog.sh:766): over an hour without checks or heartbeat. (second reader: confirmed)
+    - verify_recovery can wait 3 x 3 x 420 s for the external monitor while it holds the lock (scripts/homelab_watchdog.sh:766): over an hour without checks or heartbeat.
   what: |-
     scripts/homelab_watchdog.sh, tests/test_watchdog_decisions.sh, docs/watchdog-behaviors.md.
   change: |-
     - Credential loading never ends the run: local checks and repairs go on, notifications stay queued, heartbeat and flush are skipped. A missing monitor token reads as unknown, never as down.
-    - Without credentials the reboot rung, force_docker_cleanup, restore_vpn_stack and the `op run` compose calls stay off, and the state never goes above 3: the cleanup stops every container (line 1008) and only the compose call (line 1018) starts them again.
+    - Without credentials the reboot rung, force_docker_cleanup, restore_vpn_stack and the `op run` compose calls stay off, and the state never goes above 3.
     - Tailscale check and handler run before the mount check, outside the escalation result; both `tailscale status` calls get `timeout 15`, the op calls `timeout 20`, so a hung daemon cannot hold the lock and block the disk repair.
     - The external-only hold gets its own file; restart once, then quiet, stays. When all local checks pass the state goes back to 0, also while the hold is on; a run whose external check passes removes the file. Rewrite the test cases at tests/test_watchdog_decisions.sh:78 and :94, which pin the held state.
     - Skip the external wait when a local check already failed; one patience budget over all attempts, below 700 s.
     - Bearer and push tokens leave argv: header files by process substitution, `curl -K` for the push URL (scripts/homelab_watchdog.sh:193); the test's fake curl then reads the config file.
+    - Delete the stop loop in force_docker_cleanup (lines 1005-1009): Docker does not start again what was stopped by hand, only the compose call (line 1018) does, and only for this project. A daemon restart brings everything back.
   acceptance: |-
     - New sequence tests, the offline ones in a child bash with the script's own set -e (the test shell runs set +e and cannot see an exit): op failing with the disk gone; op failing with Docker down over three runs: no docker stop, no reboot, state at most 3, and the first run with credentials calls compose; tailscaled down or hanging with the disk gone.
     - External monitor down throughout, internet down, up, down: the second loss starts at rung 1. Hold, healthy run, external-only again: one restart. verify_recovery bounded.

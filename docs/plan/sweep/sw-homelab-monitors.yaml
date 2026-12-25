@@ -16,8 +16,9 @@ facts:
     - HTTP monitors for the three sites in Websites.
     - The two "- Uptime" monitors become type keyword on the status field, after reading one real answer.
     - Remove the two V1 monitors, their comments and the loop in the test; correct comments that say 0 where the value is 1.
+    - Remove WeatherOrb Site Record - Push too (line 650): its job is stopped and every push answered 404. Delete the six copies of the note on a removed monitor and the commented-out one; uptime-kuma/AGENTS.md:56 points at the rule file.
   acceptance: |-
-    - uk-dry-run lists exactly five creates and two orphans; the orphans are deleted by name after the sync.
+    - uk-dry-run lists exactly five creates and three orphans; the orphans are deleted by name after the sync.
     - `make check` and make verify pass.
   decided: |-
     - The Home Line watchdog keeps its value: an earlier commit chose it on purpose: the sweep's.
