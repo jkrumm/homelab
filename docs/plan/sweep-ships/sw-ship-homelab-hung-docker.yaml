@@ -1,0 +1,27 @@
+title: "A Docker that answers nothing cannot stop the watchdog, and no skipped VPN restore is forgotten"
+kind: bug
+prio: 35
+paths:
+  - scripts/homelab_watchdog.sh
+  - tests/test_watchdog_decisions.sh
+  - docs/backups.md
+facts:
+  why: |-
+    1. check_docker_health calls "docker ps" without a limit. When the daemon takes the connection and never answers, the run hangs there, holds its lock and every later run ends at once, so no repair is ever reached. Older than the sweep.
+    2. When "systemctl restart docker" fails while 1Password is away, nothing records that the VPN stack still needs its restore (01610a1e8 writes the file only after a restart that worked). The next run starts Docker, all looks well, and the stack stays down until 03:00.
+    3. After a failed restore the message promises that vpn-watchdog will retry; its sentinel forbids that.
+    4. docs/backups.md, for an overwritten backup object, names "b2 rm --versions". That deletes every version of the file, the good one too.
+  what: |-
+    scripts/homelab_watchdog.sh:479 (docker ps), 653-655, 699 and 1032 (other calls without a limit), 989-1033 (the restore), 1055-1066 and 1108-1111 (the restart); docs/backups.md:286-288. homelab-private scripts/vpn-cycle.sh (for reading).
+  change: |-
+    1. A timeout on each of those Docker calls: HEALTH_CHECK_TIMEOUT for the reads, 120 s for the container restart. No answer counts as a failed container.
+    2. Without credentials the pending file is written before the restart, beside the marker that is written there now. The make-up skips only when gluetun runs healthy and qbittorrent runs.
+    3. Exit 75 of vpn-cycle: a line that another cycle runs, no failure message. Any other failure says that the stack may stay down and to run make up in homelab-private.
+    4. The text says: take the file id of the bad version from the listing and delete only that one, "b2 rm --dry-run b2id://<file id>" first, which must list one file. Never --versions on the name.
+  acceptance: |-
+    - One test each, red before: docker ps hangs unless called with a limit and no restic runs: Docker is restarted in the first run; a failing restart without credentials, then Docker and credentials back: one vpn-cycle with --no-build and none after; gluetun healthy and qbittorrent stopped with the file there: one vpn-cycle; exit 75 sends no message.
+    - make check passes. Nothing runs on the live host or against the bucket.
+  decided: |-
+    The sweep's: the smallest change that closes the fault. A second reader confirmed it by walking the code. Re-check each line before acting; drop a point that no longer holds and say so.
+  not: |-
+    The reboot rules, the number of held runs.
