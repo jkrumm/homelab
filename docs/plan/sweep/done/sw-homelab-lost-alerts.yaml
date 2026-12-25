@@ -1,7 +1,9 @@
 title: "An alert the factory door missed is sent again while the monitor is still down"
 kind: chore
 prio: 20
-after: [sw-homelab-kuma-sync]
+after: [ sw-homelab-kuma-sync ]
+issue: 11365
+outcome: done
 facts:
   why: |-
     - Every monitor except the five watchers alerts through the factory door only (docs/ntfy.md:28). Kuma sends that webhook once per change of state and only logs a failure; it sends again only with a resend interval above 0, which one monitor has (uptime-kuma/monitors.yaml:337).
