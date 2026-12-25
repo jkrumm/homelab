@@ -1050,13 +1050,14 @@ docker_restart_allowed() {
 restart_docker_services() {
     log "Restarting Docker services..."
     docker_restart_allowed || return 1
+    # Before the call: a restart that fails is still the one the hold at state 3 allows
+    have_credentials || touch "$OFFLINE_RESTART_FILE"
 
     if systemctl restart docker; then
         log "Docker service restarted successfully"
         sleep "$DOCKER_RESTART_WAIT"
 
         if ! have_credentials; then
-            touch "$OFFLINE_RESTART_FILE"
             restore_vpn_stack  # skipped without credentials, which leaves it pending
             log "No credentials - daemon restart only, compose waits for the next run with credentials"
             check_docker_health "false" || return 1

@@ -585,4 +585,13 @@ for i in 1 2 3; do
 done
 check "then Docker down: exactly one daemon restart" test "$restarts" = 1
 
+# A daemon restart that fails outright is still the single one
+fresh; world op=0 docker=0; echo 3 > "$WATCHDOG_STATE_DIR/state"
+restarts=0
+for i in 1 2; do
+  run eval 'systemctl() { [[ "$1" == is-active ]] && return 0; call "systemctl $*"; return 1; }; main'
+  restarts=$((restarts + $(count "systemctl restart docker")))
+done
+check "failing daemon restart: tried once, then hold" test "$restarts" = 1
+
 exit "$fail"
