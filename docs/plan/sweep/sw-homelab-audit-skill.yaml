@@ -5,8 +5,8 @@ after: [sw-homelab-restore-drill, sw-homelab-kuma-sync, dotfiles-private:sw-sec-
 facts:
   why: |-
     - The audit skill puts the server's sudo password into the ssh command line (.claude/skills/audit/SKILL.md:260), where local and remote process lists show it and an agent may type it into a transcript.
-    - It also tells the agent to run a target over ssh that opens ssh itself (line 62), and exempts containers no stack has.
-    - BETTERSTACK_TOKEN in .env.tpl:74 has no reader. README.md:163 describes certificates, a session length and a migration that no longer apply.
+    - It also tells the agent to run a target over ssh that opens ssh itself (lines 202 and 270), and exempts containers no stack has (lines 62 and 165).
+    - BETTERSTACK_TOKEN in .env.tpl:74 has no reader. README.md:454-470 and :515 describe certificates, a session length and a migration that no longer apply.
     - scripts/weatherorb-accounts-restore-check.sh has no caller. (second reader: confirmed)
   what: |-
     .claude/skills/audit/SKILL.md, .env.tpl, README.md, scripts/weatherorb-accounts-restore-check.sh, docs/s3.md, docs/backups.md, docs/storage-layout.md, scripts/verify-monitors.sh.
@@ -14,13 +14,13 @@ facts:
     - `op read <ref> | ssh homelab 'sudo -S -p "" <cmd>'` in all three places.
     - verify-monitors.sh sends its bearer through a header file; docs/s3.md passes the key by variable name.
     - Local make uk-sync in the skill; drop the exemption.
-    - Delete the env line, the stale README parts and the script; README points at docs/backups.md for backup targets.
+    - Delete the env line, the stale README parts, the script and its sentence in docs/backups.md; README points at docs/backups.md for backup targets.
     - Audit repairs: cloudflared by `make restart svc=cloudflared` (`up -d` does nothing on a running container); the disk line names the guard script and the watchdog log.
     - README.md:318: no recursive chown and chmod over the whole big disk (it opens every dump to all users); name the folders that need it. docs/storage-layout.md:36 gets the missing folders.
     - The audit compares the installed boot files with the repo (drop-ins, timers, user.slice weight, nofail, reboot time; README.md:284): nothing does today, and a missing one shows only at the next reboot.
   acceptance: |-
-    - No `echo` or literal of a password left in .claude or docs (grep in the Issue).
-    - `make check` and make verify pass; the audit skill's three commands run once.
+    - `git grep -nE "echo .*sudo -S|ROOT_PW" -- .claude docs` prints nothing (it hits today).
+    - `make check` and make verify pass. Do not run the three sudo commands: op://Private is unreadable on the mini and they change the live watchdog state; check their quoting with `bash -n -c`.
   decided: |-
     - docs/decisions.md keeps its history: the sweep's.
   not: |-

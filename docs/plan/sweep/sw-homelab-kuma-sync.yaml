@@ -8,18 +8,19 @@ facts:
     - The re-read before a create returns the list cached at login (uptime-kuma/sync.py:573), so the guard against doubles sees nothing new.
     - The export writes only direct children, drops headers and has no reader (uptime-kuma/sync.py:646). (second reader: confirmed)
   what: |-
-    uptime-kuma/sync.py, Makefile, tests/test_uptime_kuma_sync_guard.py, uptime-kuma/AGENTS.md, docs/docker-operations.md.
+    uptime-kuma/sync.py, Makefile, tests/test_uptime_kuma_sync_guard.py, uptime-kuma/AGENTS.md, .claude/rules/uptime-kuma-monitors.md, docs/docker-operations.md.
   change: |-
-    - Orphan deletion (not the sync) refuses unless every expected extra file was passed and found. The expected list comes from the Makefile call, not from a default path in the script.
-    - Force a fresh list before a create; the test's fake caches like the library.
+    - Orphan deletion (flag and prompt, not the sync) refuses non-zero unless the run names the expected files with a repeatable `--require-config PATH` and each was loaded; a run with no `--require-config` refuses too. No default path in the script.
+    - Add `make uk-delete-orphans` (uk-sync plus `--delete-orphans` and both required files) and name it where the hand run is described: uptime-kuma/AGENTS.md, the rules file, the script's hint line.
+    - Before a create, call `api._call("getMonitorList")`, then `get_monitors()`: library 1.2.1 refreshes its cache only on that event, which Kuma 2 does not send after an add. Never null the cache. The test's fake caches the same way and refreshes only on that call.
     - Delete export_monitors, its flag, uk-export, its test and its doc lines.
     - One line in place of the drifted list of test suites.
     - Delete the webhook provider path (sync.py:271): no config declares settings.webhooks; keep its one unique assertion, that a drift aborts before any write.
     - docs/docker-operations.md:52 names restic-backup among the Watchtower opt-outs.
   acceptance: |-
-    - Tests: orphan deletion without the extra files exits non-zero and deletes nothing; a monitor added after login is found.
+    - Tests: `--delete-orphans` without the extra files exits non-zero and deletes nothing, with and without `--require-config`; a monitor added after login is found.
     - `make check` and uk-dry-run pass with no change listed.
   decided: |-
-    - The exit code for a found double stays 5: the sweep's.
+    - Exit codes stay: duplicate live names 5, a refused add 1: the sweep's.
   not: |-
     The monitors themselves.
