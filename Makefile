@@ -293,7 +293,7 @@ restic-check: ## Weekly structure check now (restic check --no-lock, pings the K
 restic-check-subset: ## Read-back check of this half-month's 1/24 of the pack data (pings the Kuma monitor)
 	$(SSH) "$(CD) && scripts/restic-check.sh subset"
 
-restic-drill: ## Restore drill: sample from the newest B2 snapshot, sha256 vs the live files (pings the Kuma monitor)
+restic-drill: ## Restore drill: sources, sample vs live, Postgres dump and SQLite databases from B2 (pings the Kuma monitor)
 	$(SSH) "$(CD) && scripts/restic-restore-check.sh"
 
 # ⚠ Runs LOCALLY on your Mac with the MASTER B2 key (op://Private/Backblaze B2).

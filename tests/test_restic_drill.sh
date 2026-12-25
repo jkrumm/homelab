@@ -156,6 +156,11 @@ cp "$case_dir/wal.keep" "$src/Karakeep/db.db-wal"
 take_snapshot
 expect_fail "damage in the -wal file" "Karakeep/db.db fails quick_check"
 
+fresh empty-database
+: > "$src/Karakeep/db.db"
+take_snapshot
+expect_fail "empty database" "Karakeep/db.db is empty"
+
 fresh missing-database
 rm "$src/Buecher/cwa/config/app.db"
 take_snapshot

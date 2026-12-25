@@ -247,7 +247,7 @@ files under `/sources`, removes the directory and pushes the status:
   or one more than 48 h (`DUMP_MAX_AGE_H`) older than the snapshot, fails;
 - the application databases (`DATABASES` in the script) are restored with their `-wal` files,
   copied to the host and checked with the host's `sqlite3` (`PRAGMA quick_check`; the image
-  has none). A missing one or any answer but `ok` fails. A new application database is added
+  has none; `setup.sh` installs it). A missing or empty one or any answer but `ok` fails. A new application database is added
   to that list;
 - a live file of the sample changed after the snapshot or gone from the live tree is skipped and
   named; any other difference, a missing restored file or fewer than 10 compared files fails;

@@ -237,6 +237,11 @@ for p in ${db_paths[@]+"${db_paths[@]}"}; do
     problems+=("cannot copy the -wal of $name")
     continue
   fi
+  # An empty file is a valid empty database: quick_check would answer ok.
+  if [ ! -s "$work/db" ]; then
+    problems+=("database $name is empty")
+    continue
+  fi
   # quick_check reports damage as result rows with exit 0: only a lone `ok` passes.
   result="$(nice -n 19 sqlite3 -batch "$work/db" 'PRAGMA quick_check;' 2>&1)" || result="sqlite3 exit $?: $result"
   if [ "$result" = "ok" ]; then

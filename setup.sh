@@ -6,7 +6,7 @@
 # Run as root on a fresh Ubuntu 24.04 server.
 # Safe to re-run: idempotent checks for all components.
 #
-# Installs: Docker, Tailscale, 1Password CLI, git, jq, fail2ban
+# Installs: Docker, Tailscale, 1Password CLI, git, jq, sqlite3, fail2ban
 # Configures: UFW (Tailscale-aware), SSH hardening, sysctl,
 #             unattended-upgrades, watchdog cron, log rotation
 #
@@ -47,7 +47,7 @@ fi
 # Essential packages
 # --------------------------------------------------
 echo "=== Installing essential packages ==="
-apt install -y curl git jq ufw fail2ban unattended-upgrades
+apt install -y curl git jq sqlite3 ufw fail2ban unattended-upgrades
 
 # --------------------------------------------------
 # Docker Engine (includes Compose v2 plugin)
