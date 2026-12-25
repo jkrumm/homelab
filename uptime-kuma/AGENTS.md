@@ -37,8 +37,8 @@ ssh homelab "cd ~/homelab && op run --env-file=.env.tpl -- uptime-kuma/.venv/bin
   `https://${MINI_TAILSCALE_HOST}:8795/h/<name>` (`.env.tpl` → `homelab/config/MINI_TAILSCALE_HOST`,
   the mini's MagicDNS name; the cert is issued for it, so TLS validates normally).
 - **Orphan deletion needs every config file loaded.** `make uk-sync` only lists orphans;
-  `make uk-delete-orphans` deletes them. sync.py refuses (exit 1, nothing deleted) unless each
-  `--require-config` file loaded, since a run without homelab-private's `monitors.yaml` would
+  `make uk-delete-orphans` deletes them. sync.py refuses the deletion (exit 1, nothing deleted; the other
+  writes still apply) unless each `--require-config` file loaded, since a run without homelab-private's `monitors.yaml` would
   list its monitors as orphans. Run `make uk-dry-run` first and delete only when `[ORPHANS]`
   names just the monitors you mean to drop.
 - **`active: false` pauses a monitor**, push monitors included (converged through

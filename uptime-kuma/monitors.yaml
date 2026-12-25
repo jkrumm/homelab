@@ -31,8 +31,8 @@ settings:
   # live providers to every leaf and none to any group, so this list is the
   # alert fan-out as code: sync aborts before touching a monitor when the live
   # set differs (a provider added in the UI would silently double every alert;
-  # one deleted would silently mute them). The code-managed ones (settings.ntfy,
-  # settings.ntfy) are created by sync.py; any other provider is UI-managed.
+  # one deleted would silently mute them). The code-managed one (settings.ntfy)
+  # is created by sync.py; any other provider is UI-managed.
   notifications:
     - ntfy - Alerts
     # POSTs to the software-factory door (tailnet, bearer token kept in this provider), which files an Issue

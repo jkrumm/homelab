@@ -758,15 +758,13 @@ def main():
             )
             sys.exit(EXIT_UNRESOLVED_ENV)
 
-        # Refused before any write, so a flag run that lost a config deletes nothing.
+        # Orphan deletion is refused inside sync_monitors, after the writes it
+        # does not gate; the refusal names what did not load.
         refusal = orphan_deletion_refusal(args.require_config, loaded)
-        if args.delete_orphans and refusal:
-            print(f"\nError: {refusal}. Nothing was changed.", file=sys.stderr)
-            sys.exit(1)
 
         failed = sync_monitors(api, config, dry_run=args.dry_run, delete_orphans=args.delete_orphans, orphan_refusal=refusal)
         if failed:
-            print(f"\nError: {failed} write(s) failed, see [ERROR] lines above", file=sys.stderr)
+            print(f"\nError: {failed} write(s) failed or refused, see the lines above", file=sys.stderr)
             sys.exit(1)
 
     except Exception as e:
