@@ -20,7 +20,7 @@ readonly ENV_TPL="/home/jkrumm/homelab/.env.tpl"
 
 # Network and service configuration
 readonly HOMELAB_DIR="/home/jkrumm/homelab"
-readonly HOMELAB_PRIVATE_VPN_CYCLE="/home/jkrumm/homelab-private/scripts/vpn-cycle.sh"
+readonly HOMELAB_PRIVATE_VPN_CYCLE="${WATCHDOG_VPN_CYCLE:-/home/jkrumm/homelab-private/scripts/vpn-cycle.sh}"  # override: tests only
 readonly HDD_MOUNT_POINT="/mnt/hdd"
 readonly TAILSCALE_RESTART_WAIT=30
 readonly TAILSCALE_FAILURE_FILE="${STATE_DIR}/tailscale_failing"
@@ -44,6 +44,10 @@ readonly OP_TIMEOUT=20  # op whoami / op read only, never `op run`: it would cut
 # Set when a run without credentials raised the state: it skipped rungs, so the first run
 # with credentials starts the ladder again
 readonly OFFLINE_ESCALATION_FILE="${STATE_DIR}/escalated_without_credentials"
+# Set when a run without credentials skipped the VPN restore; the next one with them does it
+readonly VPN_RESTORE_PENDING_FILE="${STATE_DIR}/vpn_restore_pending"
+# Set by a daemon restart without credentials: the hold at state 3 allows only that one
+readonly OFFLINE_RESTART_FILE="${STATE_DIR}/restarted_without_credentials"
 readonly RECOVERY_VERIFICATION_RETRIES=3
 readonly RECOVERY_VERIFICATION_INTERVAL=30
 readonly MOUNT_RETRY_ATTEMPTS=3
@@ -260,7 +264,7 @@ set_state() {
         if ((new > 3)); then new=3; fi
         if ((new > $(get_current_state))); then touch "$OFFLINE_ESCALATION_FILE"; fi
     fi
-    if ((new == 0)); then rm -f "$OFFLINE_ESCALATION_FILE"; fi
+    if ((new == 0)); then rm -f "$OFFLINE_ESCALATION_FILE" "$OFFLINE_RESTART_FILE"; fi
     echo "$new" > "$STATE_FILE"
     log "State changed to: $new"
 }
@@ -316,7 +320,11 @@ check_external_monitor() {
         fi
 
         echo "$resp" | jq -e '.data.attributes.status == "up"' &>/dev/null || return 1
-        rm -f "$EXTERNAL_HOLD_FILE"
+        if [[ -f "$EXTERNAL_HOLD_FILE" ]]; then
+            rm -f "$EXTERNAL_HOLD_FILE"
+            log "External access is back - the external monitor reports up again"
+            notify "✅ External Access Restored" "The external monitor reports up again"
+        fi
     }
 
     # First attempt
@@ -983,12 +991,15 @@ wait_for_internet_recovery() {
 # Docker restart kills gluetun (which has restart:"no" for security), and the
 # vpn-watchdog can't self-heal until its next cycle. Calling vpn-cycle.sh here
 # ensures the VPN stack is restored as part of the same recovery operation.
-# Non-fatal: if vpn-cycle.sh fails, vpn-watchdog will handle it on its own.
+# --no-build and 900 s as in homelab-private's self-healing: a cold build outran 300 s, and
+# a cycle that fails leaves a sentinel that stops every retry.
 restore_vpn_stack() {
     if ! have_credentials; then
-        log "No credentials - skipping VPN restore, vpn-watchdog will handle it"
+        touch "$VPN_RESTORE_PENDING_FILE"
+        log "No credentials - skipping VPN restore, the next run with credentials restores the stack"
         return 0
     fi
+    rm -f "$VPN_RESTORE_PENDING_FILE"
 
     if [[ ! -x "$HOMELAB_PRIVATE_VPN_CYCLE" ]]; then
         log "⚠️ vpn-cycle.sh not found at $HOMELAB_PRIVATE_VPN_CYCLE — skipping VPN restore"
@@ -1000,7 +1011,7 @@ restore_vpn_stack() {
 
     # vpn-cycle.sh sources lib.sh which sets $DC="op run ... docker compose"
     # — no outer op wrapper needed (avoids double-wrapping + latency)
-    if timeout 300 bash "$HOMELAB_PRIVATE_VPN_CYCLE"; then
+    if timeout 900 bash "$HOMELAB_PRIVATE_VPN_CYCLE" --no-build; then
         log "✅ VPN stack restored successfully"
         notify "✅ VPN Restored" "homelab-private VPN stack back online"
     else
@@ -1008,6 +1019,18 @@ restore_vpn_stack() {
         log "⚠️ VPN stack restore failed (exit $exit_code) — vpn-watchdog will handle recovery"
         notify "⚠️ VPN Restore Failed" "vpn-cycle.sh failed — vpn-watchdog will retry"
     fi
+}
+
+# Makes up for a VPN restore skipped without credentials. Waits for the disk as well: a cycle
+# on an unmounted HDD fails and is never retried.
+restore_pending_vpn_stack() {
+    [[ -f "$VPN_RESTORE_PENDING_FILE" ]] && have_credentials || return 0
+    check_mount_integrity "false" && check_docker_health "false" || return 0
+    rm -f "$VPN_RESTORE_PENDING_FILE"
+    local gluetun
+    gluetun=$(docker inspect -f '{{.State.Status}} {{.State.Health.Status}}' gluetun 2>/dev/null) || gluetun=""
+    [[ "$gluetun" != "running healthy" ]] || return 0
+    restore_vpn_stack
 }
 
 # The escalation ladder's Docker restarts go through the same SSD guard as the HDD path.
@@ -1033,6 +1056,8 @@ restart_docker_services() {
         sleep "$DOCKER_RESTART_WAIT"
 
         if ! have_credentials; then
+            touch "$OFFLINE_RESTART_FILE"
+            restore_vpn_stack  # skipped without credentials, which leaves it pending
             log "No credentials - daemon restart only, compose waits for the next run with credentials"
             check_docker_health "false" || return 1
             verify_recovery
@@ -1458,6 +1483,18 @@ analyze_failure_and_recover() {
 
     # From state 3 on every rung is a reboot or a deep cleanup, both off without credentials
     if ! have_credentials && ! $box_ok && ((current_state >= 3)); then
+        # A lost internet can lead here; a Docker failure after it still gets the plain
+        # daemon restart once, which needs no credentials
+        if $internet_ok && [[ ! -f "$OFFLINE_RESTART_FILE" ]] && ! { $docker_ok && $internal_ok; }; then
+            backup_hold "Docker restart" && return 1
+            log "RECOVERY ACTION: Restarting Docker services once without credentials"
+            notify "🐳 Docker Issue" "Restarting Docker once, without credentials"
+            if restart_docker_services; then
+                notify "✅ Services Restored" "Docker restart resolved the issue"
+                set_state 0
+                return 0
+            fi
+        fi
         hold_without_credentials
         return 1
     fi
@@ -1695,6 +1732,8 @@ perform_health_checks() {
     local internal_ok=false
     local docker_ok=false
     local mounts_ok=false
+    # Every check but the external monitor: what the manual flag is cleared on
+    LOCAL_CHECKS_OK=false
 
     # Tailscale first: it is the only way in, so a missing disk must not skip it.
     # Handled independently, doesn't affect overall result: it has its own recovery
@@ -1732,6 +1771,10 @@ perform_health_checks() {
     # Docker health (infrastructure)
     if check_docker_health "true"; then  # verbose=true
         docker_ok=true
+    fi
+
+    if $internet_ok && $internal_ok && $docker_ok; then
+        LOCAL_CHECKS_OK=true
     fi
 
     # Only log failures and summary
@@ -1798,14 +1841,17 @@ main() {
     # in flight, so: Docker down + safe for it → start it before anything else.
     hdd_start_docker_if_safe || log "⚠️ Docker is down and was not started at run start"
     restart_pending_backup_container
+    restore_pending_vpn_stack
 
     # Check if manual intervention flag is set
-    # Even if set, we still run health checks - if system is healthy, auto-clear the flag
+    # Even if set, we still run health checks - if the box is healthy, auto-clear the flag;
+    # the external monitor alone does not keep self-healing suspended
     # This allows self-healing after long outages (e.g., ISP down for hours)
     if [[ -f "$MANUAL_INTERVENTION_FLAG" ]]; then
         log "⚠️ Manual intervention flag detected - checking if system has recovered..."
 
-        if perform_health_checks; then
+        perform_health_checks || true
+        if $LOCAL_CHECKS_OK; then
             log "✅ System healthy - auto-clearing manual intervention flag"
             clear_manual_intervention
             set_state 0
@@ -1817,8 +1863,8 @@ main() {
         else
             # A drive that came back (replugged, enclosure power restored) must not
             # wait for a human: keep trying the HDD recovery while flagged.
-            # The flag may have another cause (reboot limit): clear it only when everything passes.
-            if ! check_mount_integrity "false" && attempt_mount_recovery && perform_health_checks; then
+            # The flag may have another cause (reboot limit): clear it only when the local checks pass.
+            if ! check_mount_integrity "false" && attempt_mount_recovery && { perform_health_checks || true; $LOCAL_CHECKS_OK; }; then
                 log "✅ HDD recovered while flagged and system healthy - clearing manual intervention flag"
                 clear_manual_intervention
                 set_state 0

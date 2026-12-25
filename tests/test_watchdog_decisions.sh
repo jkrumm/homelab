@@ -228,6 +228,7 @@ hang_guard() {
   exit 99
 }
 timeout() {
+  [[ "$*" != *vpn-cycle* ]] || call "vpn-cycle-timeout $1"
   shift
   if [[ "$1" == tailscale || "$1" == op ]] && is "$1" hang; then return 124; fi
   "$@"
@@ -251,6 +252,7 @@ systemctl() {
 docker() {
   # pgrep's own codes: 0 found, 1 none; "hang" is the 124 of a probe that timed out
   if [[ "$1" == exec ]]; then ! is restic hang || return 124; is restic 1; return; fi
+  if [[ "$1" == inspect && "${*: -1}" == gluetun ]]; then cat "$W/gluetun"; return; fi
   if [[ "$1" == inspect ]]; then cat "$W/containers"; return; fi
   if [[ "$1" == ps ]]; then
     if [[ "$2" == -q || "$2" == -aq ]]; then echo c0ffee; elif is docker 1; then echo "${3#name=}"; fi
@@ -311,16 +313,19 @@ CHILD
 world() { local kv; for kv in "$@"; do echo "${kv#*=}" > "$W/${kv%%=*}"; done; }
 fresh() {
   rm -rf "${WATCHDOG_STATE_DIR:?}"/*
-  world op=1 disk=1 docker=1 internet=1 external=1 tailscale=1 restic=0 mountable=1 fsck=0 immutable=1
+  world op=1 disk=1 docker=1 internet=1 external=1 tailscale=1 restic=0 mountable=1 fsck=0 immutable=1 gluetun="exited unhealthy"
   : > "$W/containers"
 }
 echo "/dev/null /mnt/hdd ext4 noauto 0 2" > "$TMP/fstab"
+printf '#!/usr/bin/env bash\necho "vpn-cycle $*" >> "$W/calls"\n' > "$TMP/vpn-cycle.sh"
+chmod +x "$TMP/vpn-cycle.sh"
+VPN_CYCLE="$TMP/no-vpn-cycle.sh"
 RC=0
 # One watchdog run (or one function of it); what it did is in calls, log, argv and slept
 run() {
   rm -f "$W/calls" "$W/log" "$W/argv" "$W/slept"
   touch "$W/calls" "$W/log" "$W/argv" "$W/slept"
-  W="$W" WATCHDOG_HWMON_ROOT="$TMP/no-hwmon" WATCHDOG_FSTAB="$TMP/fstab" WATCHDOG_LOG_FILE="$TMP/watchdog.log" bash "$TMP/child.sh" "${@:-main}" >/dev/null 2>"$W/stderr"
+  W="$W" WATCHDOG_VPN_CYCLE="$VPN_CYCLE" WATCHDOG_HWMON_ROOT="$TMP/no-hwmon" WATCHDOG_FSTAB="$TMP/fstab" WATCHDOG_LOG_FILE="$TMP/watchdog.log" bash "$TMP/child.sh" "${@:-main}" >/dev/null 2>"$W/stderr"
   RC=$?
 }
 state_is() { [[ "$(cat "$WATCHDOG_STATE_DIR/state" 2>/dev/null || echo 0)" == "$1" ]]; }
@@ -523,5 +528,61 @@ check "held cleanup: state stays 3" state_is 3
 fresh; world docker=0 restic=hang; run
 check "restic probe times out: Docker untouched" not grep -qE 'systemctl (stop|restart) docker' "$W/calls"
 check "restic probe times out: state stays 0" state_is 0
+
+# A skipped VPN restore is made up for, once, by the first run with credentials
+VPN_CYCLE="$TMP/vpn-cycle.sh"
+fresh; world op=0 docker=0; run
+check "op and Docker down: no vpn-cycle" not called vpn-cycle
+world op=1 docker=1; run
+check "both back: vpn-cycle once, without a build" test "$(grep '^vpn-cycle ' "$W/calls")" = "vpn-cycle --no-build"
+check "both back: vpn-cycle gets 900 s" called "vpn-cycle-timeout 900"
+run
+check "the run after: no vpn-cycle" not called vpn-cycle
+fresh; world op=0 docker=0; run
+world op=1; run
+check "credentials back, Docker still down: one vpn-cycle" test "$(count "vpn-cycle --no-build")" -le 1
+world docker=1; run; run
+check "then Docker back: no second vpn-cycle" not called vpn-cycle
+fresh; world op=0 docker=0; run
+world op=1 docker=1 gluetun="running healthy"; run
+check "gluetun already healthy: no vpn-cycle" not called vpn-cycle
+fresh; world op=0 docker=0; run
+world op=1 docker=1 disk=0; run
+check "disk gone: the VPN restore waits" not called vpn-cycle
+world disk=1; run
+check "disk back: the VPN restore runs" called "vpn-cycle --no-build"
+VPN_CYCLE="$TMP/no-vpn-cycle.sh"
+
+# The flag is cleared by the local checks; the outside monitor alone does not keep it
+fresh; touch "$flag"; echo 3 > "$WATCHDOG_STATE_DIR/state"; world external=0; run
+check "flagged, only the outside down: flag gone" test ! -e "$flag"
+check "flagged, only the outside down: state 0" state_is 0
+fresh; touch "$flag"; world external=0 docker=0; run
+check "flagged, Docker down too: flag stays" test -e "$flag"
+fresh; containers; touch "$flag"; world disk=0 external=0; run eval 'use_real; main'
+check "flagged, disk back, outside down: flag gone" test ! -e "$flag"
+
+# The end of the hold is reported once
+restored() { grep -c 'QUEUED NOTIFICATION: ✅ External Access Restored' "$W/log"; }
+fresh; world external=0; run
+world external=1; run
+check "hold ends: one message" test "$(restored)" = 1
+check "hold ends: one log line" logged "the external monitor reports up again"
+run
+check "after the hold: no message" test "$(restored)" = 0
+
+# State 3 from a lost internet, then Docker down: one daemon restart, then hold
+fresh; world op=0 internet=0 external=0
+run; run
+check "lost internet without credentials: state 3" state_is 3
+world internet=1 docker=0
+restarts=0
+for i in 1 2 3; do
+  run
+  restarts=$((restarts + $(count "systemctl restart docker")))
+  check "then Docker down, run $i: state 3" state_is 3
+  check "then Docker down, run $i: no reboot" not called reboot
+done
+check "then Docker down: exactly one daemon restart" test "$restarts" = 1
 
 exit "$fail"

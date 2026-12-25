@@ -117,7 +117,8 @@ The reboot needs 1Password to answer while the pings fail. It usually does not, 
 at 3 (scenario 9).
 
 **Recovery:**
-Once internet returns, next watchdog run detects all healthy → auto-clears flag → resumes normal operation.
+Once the internet returns, the next run finds the local checks healthy, clears the flag and resumes
+normal operation.
 
 **Notifications:**
 ntfy notifications are queued during outage, flushed when internet returns.
@@ -247,7 +248,8 @@ If Docker health, internet and the internal monitor pass but BetterStack is down
 | present | No host action (no NIC restart, cleanup or reboot), no new notification, run reports failure |
 
 The escalation state goes back to 0 in both cases, because every local check passes: the next real
-failure starts at the first rung. A run whose external check passes removes the file.
+failure starts at the first rung. A run whose external check passes removes the file and notifies
+"External Access Restored", once.
 
 On hold the log says the external monitor still reports down while the box is healthy
 (probably BetterStack, its token or the Cloudflare edge).
@@ -341,8 +343,9 @@ If BetterStack is genuinely down but homelab is healthy:
 1. Watchdog still runs every 10 minutes
 2. Detects manual intervention flag
 3. Runs health checks anyway
-4. If all healthy → auto-clears flag → resumes normal operation
-5. If still unhealthy → stays in manual intervention mode
+4. If every local check passes (mount, internet, internal monitor, Docker) → auto-clears the flag and
+   resumes normal operation; the external monitor alone does not keep self-healing suspended
+5. If a local check still fails → stays in manual intervention mode
 
 This allows self-healing after extended outages without manual intervention.
 
@@ -357,7 +360,8 @@ ntfy) is missing, the run goes on without credentials:
 |-|-|
 | Local checks, mount and LUKS repair, Tailscale restart, Docker daemon restart, NIC restart | Run as usual |
 | External monitor without its token | Unknown, never counted as down |
-| `compose up -d`, `force_docker_cleanup`, `restore_vpn_stack`, reboot | Off |
+| `compose up -d`, `force_docker_cleanup`, reboot | Off |
+| `restore_vpn_stack` | Deferred: leaves `vpn_restore_pending` |
 | Escalation state | Never above 3; at 3 the run holds without new notifications |
 | Notifications | Stay queued |
 | Heartbeat | Skipped, so the Kuma push monitor raises the alarm |
@@ -365,6 +369,10 @@ ntfy) is missing, the run goes on without credentials:
 A run without credentials that raised the state leaves `escalated_without_credentials`. The first
 failing run with credentials then starts the ladder again at 0: the skipped rungs must not count
 towards a reboot, and the Docker restart now includes compose.
+
+The first run with credentials makes up for a skipped VPN restore: once the disk is mounted and Docker is healthy, it removes `vpn_restore_pending` and runs `vpn-cycle.sh --no-build` (900 s), unless gluetun already runs healthy. It is one attempt, and a failed cycle leaves homelab-private's sentinel.
+
+A hold at state 3 still allows one daemon restart: when the internet is back and Docker or the internal monitor is down, the run restarts the daemon once, then holds. Such a hold can come from a lost internet alone. Any restart without credentials sets the marker `restarted_without_credentials`, which is removed at state 0.
 
 A missing `base-url` in `config/ntfy/server.yml` only stops the notifications and the heartbeat.
 
