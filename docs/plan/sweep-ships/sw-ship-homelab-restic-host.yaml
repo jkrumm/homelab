@@ -1,0 +1,22 @@
+title: "Only a restic that really runs holds back a repair"
+kind: bug
+prio: 35
+paths:
+  - scripts/homelab_watchdog.sh
+  - tests/test_watchdog_decisions.sh
+  - docs/watchdog-behaviors.md
+facts:
+  why: |-
+    41d44ea02 and a0a365f33 (row sw-homelab-watchdog-disk) ask for a running restic through "docker exec" and read every answer but exit 1 as running, a timeout included. A Docker whose exec hangs is what the restart is there to fix: with no restic running the repair is held for six runs, about an hour, and the message says that restic is running.
+  what: |-
+    scripts/homelab_watchdog.sh:674-682 (restic_running), 684-698 (the pending restart), 700-722 (backup_hold), tests/test_watchdog_decisions.sh:522-525, docs/watchdog-behaviors.md:373-380.
+  change: |-
+    Ask the host: restic_running is "pgrep -x restic" on the host with the same reading of the exit code. The watchdog runs there as root and sees the containers' processes, and every restic of the repo runs in the backup container. Correct the comment and the document.
+  acceptance: |-
+    - Tests, red before: exec hangs and no restic on the host: Docker is restarted in the first run. A restic on the host: held as today.
+    - The ship shows once, read-only on the host, that pgrep there sees a process of a container.
+    - make check passes. No repair is triggered on the live host.
+  decided: |-
+    The sweep's: the smallest change that closes the fault. A second reader confirmed it by walking the code. Re-check each line before acting; drop a point that no longer holds and say so.
+  not: |-
+    The number of held runs and the reboot rules.
