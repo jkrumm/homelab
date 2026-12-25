@@ -1,7 +1,9 @@
 title: "Targets and checks that report success now fail when nothing was done or checked"
 kind: chore
 prio: 20
-after: [sw-homelab-audit-skill]
+after: [ sw-homelab-audit-skill ]
+issue: 11519
+outcome: done
 facts:
   why: |-
     - `make caddy-reload` does not pull, though AGENTS.md says so (Makefile:213); `make restic-deploy` does not recreate, so a changed exclude file is not applied (Makefile:273). Both exit 0.
