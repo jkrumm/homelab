@@ -1,0 +1,23 @@
+title: "An alert the factory door missed is sent again while the monitor is still down"
+kind: chore
+prio: 20
+after: [sw-homelab-kuma-sync]
+facts:
+  why: |-
+    - Every monitor except the five watchers alerts through the factory door only (docs/ntfy.md:28). Kuma sends that webhook once per change of state and only logs a failure; it sends again only with a resend interval above 0, which one monitor has (uptime-kuma/monitors.yaml:337).
+    - So an outage that starts while the mini or the home line is down, and goes on afterwards, files no Issue. The door has been out of reach for 4 h 44 min once (monitors.yaml:55). No alert lost this way is on record. (second reader: confirmed; second round)
+  what: |-
+    uptime-kuma/sync.py, uptime-kuma/monitors.yaml, uptime-kuma/AGENTS.md, tests/test_uptime_kuma_sync_guard.py, docs/ntfy.md.
+  change: |-
+    - A default in hours, `resend_hours: 6`, in settings.defaults. sync.py turns it into Kuma's resendInterval, which counts beats: hours divided by the monitor's interval, rounded up, at least 1.
+    - Watchers get 0: they also page the owner directly. Groups have no provider and get 0. A resend_interval set on a monitor wins.
+    - Correct the comment at monitors.yaml:337: it alerts through the door, not ntfy.
+    - docs/ntfy.md says that a missed alert comes again after at most six hours or one interval, whichever is longer.
+  acceptance: |-
+    - Tests: interval 60 gives 360, 250 gives 87, 172800 gives 1; a watcher and a group give 0; an own value wins.
+    - uk-dry-run shows changes of resendInterval only; after the sync a second dry run shows none. `make check` and make verify pass.
+  decided: |-
+    - Six hours: the factory counts a repeat on the open Issue, so it files no second one: the sweep's.
+    - A monitor that is meant to stay down is paused, else it files again after each quiet period: the sweep's.
+  not: |-
+    Who gets paged and which monitors are watchers (owner decision of 2026-11-07).
