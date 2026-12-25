@@ -1,7 +1,9 @@
 title: "Failed backups page the same day, and the unwatched jobs and sites get a monitor"
 kind: chore
 prio: 20
-after: [sw-homelab-restore-drill]
+after: [ sw-homelab-restore-drill ]
+issue: 10799
+outcome: done
 facts:
   why: |-
     - With maxretries 1 a reported failure is held as pending until the next interval: the restore drill and the read check page 3 to 6 days late, the weekly check about one day (uptime-kuma/monitors.yaml:205).
