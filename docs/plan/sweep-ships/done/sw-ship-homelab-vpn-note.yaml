@@ -5,6 +5,8 @@ paths:
   - scripts/homelab_watchdog.sh
   - tests/test_watchdog_decisions.sh
   - docs/watchdog-behaviors.md
+issue: 11245
+outcome: done
 facts:
   why: |-
     8f712ae65 (row sw-ship-homelab-hung-docker) writes the pending restore before a restart only when 1Password is away. With credentials, a restart that fails, a compose call that fails or containers that are not ready in time end the function without a restore and without a note. Docker is healthy in the next run, the state is reset, and the VPN stack stays down until 03:00.
