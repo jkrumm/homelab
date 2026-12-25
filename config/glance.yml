@@ -165,10 +165,6 @@ pages:
               - type: hacker-news
                 limit: 20
                 collapse-after: 5
-              - type: reddit
-                limit: 20
-                collapse-after: 5
-                subreddit: selfhosted
 
       - size: small
         widgets:
