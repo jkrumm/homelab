@@ -18,9 +18,9 @@ facts:
     - The Dockerfile's waitfor stage stays, and docs/host-agent.md:39 says which answers are retried: Cloudflare's 530 is not one today, so the disk queue is never used while the VPS is down.
   acceptance: |-
     docker compose config is valid; the build log on the server shows the patch step; both containers run on the new tag and their metrics arrive in the store within five minutes (quote the query). When the builder refuses a git context, copy the two files instead and say so.
+    - No Docker daemon runs on the mini, so before the merge test natively: the patched manifest built with ocb 0.165.0 in a temp dir (as vps agent/build.sh does), otlphttp pointed at a local server that answers 530, then 200: the batch arrives; the stock build drops it.
   evidence: |-
     Every copy was read by a hunter and a second reader on 2026-12-25; nothing was run. Re-check each line before acting and leave out what no longer holds.
-    - No Docker daemon runs on the mini, so before the merge test natively: the patched manifest built with ocb 0.165.0 in a temp dir (as vps agent/build.sh does), otlphttp pointed at a local server that answers 530, then 200: the batch arrives; the stock build drops it.
   decided: |-
     Pinned to a commit, never a branch: the sweep's.
   not: |-
