@@ -25,7 +25,7 @@ Every leaf monitor name MUST end with a ` - <Type>` suffix, except the one named
 | `Docker`   | `docker`                     | Docker container health probes                                         |
 | `HTTP`     | `http` *or* `keyword`        | Any HTTP/HTTPS endpoint check (incl. keyword-validation responses)     |
 | `Push`     | `push`                       | Heartbeat / push monitors fed by external scripts                      |
-| `Uptime`   | `http` (BetterStack API URL) | External uptime probes against `uptime.betterstack.com/api/...`        |
+| `Uptime`   | `keyword` (BetterStack URL)  | External uptime probes against `uptime.betterstack.com/api/...`        |
 | `MySQL`    | `mysql`                      | MySQL/MariaDB connection check                                         |
 | `Postgres` | `postgres`                   | PostgreSQL connection check                                            |
 | `Redis`    | `redis`                      | Redis connection check                                                 |
@@ -103,7 +103,7 @@ api.disconnect()
 Two monitor types are *not* fully managed by `sync.py`. Editing them in YAML alone won't change live state — you must touch the UI:
 
 - **`type: mysql` / `postgres` / `redis` / `mongodb` / `mssql`** — `sync.py` calls `[SKIP-DB]` for these once the monitor exists, so connection details (host, port, user, password, query, SSL) live only in the Kuma UI. This keeps secrets out of git. The YAML entry exists only so the monitor isn't reported as an orphan.
-- **`type: push`** — usually `maxretries: 1` with `retry_interval` ≤ 3600; the exceptions (`Software Factory - Push` 0, `MacMini Drift - Push` 0, `Home Line - Watchdog` 2) are commented in `monitors.yaml` (time-to-DOWN is `interval + maxretries × retry_interval`, so the file default of 3 makes every push alert 4× later than its interval claims). sync.py CAN create these (proven 2026-07-28: it created `MacMini Collie - Push`, id=205, against Uptime Kuma 2.x — despite an older belief that `uptime-kuma-api` 1.2.1 couldn't). After creating, fetch the push token without a browser: `api.get_monitor(id)["pushToken"]`, push URL is `http://localhost:3010/api/push/<token>` (externally `https://uptime.jkrumm.com/api/push/<token>`). Store the URL where the consuming script expects it (1Password or a chmod-600 file), never in git.
+- **`type: push`** — usually `maxretries: 1` with `retry_interval` ≤ 3600; the exceptions (`Software Factory - Push`, `MacMini Drift - Push`, `MacMini Secret Seed - Push`, `Restic Check Weekly - Push`, `Restic Read Check - Push`, `Restic Restore Drill - Push` 0; `Home Line - Watchdog` 2) are commented in `monitors.yaml` (time-to-DOWN is `interval + maxretries × retry_interval`, so the file default of 3 makes every push alert 4× later than its interval claims). sync.py CAN create these (proven 2026-07-28: it created `MacMini Collie - Push`, id=205, against Uptime Kuma 2.x — despite an older belief that `uptime-kuma-api` 1.2.1 couldn't). After creating, fetch the push token without a browser: `api.get_monitor(id)["pushToken"]`, push URL is `http://localhost:3010/api/push/<token>` (externally `https://uptime.jkrumm.com/api/push/<token>`). Store the URL where the consuming script expects it (1Password or a chmod-600 file), never in git.
 
 When adding either type, leave a comment in `monitors.yaml` pointing to the 1Password path that holds the relevant secret/URL.
 

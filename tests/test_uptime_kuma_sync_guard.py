@@ -1225,21 +1225,7 @@ def test_push_pause_state():
         if calls("resume_monitor") or calls("pause_monitor"):
             failures.append("a push monitor without `active` must keep its live pause state")
 
-    with open(MAIN_MONITORS_YAML) as f:
-        import yaml
-        cfg = yaml.safe_load(f)
-    found = {}
-    def walk(node):
-        for m in node.get("monitors", []):
-            found[m["name"]] = m
-            walk(m)
-    for g in cfg["groups"]:
-        found[g["name"]] = g
-        walk(g)
-    for n in ("WeatherOrb Watchdog - Push", "WeatherOrb Watchdog Degraded - Push"):
-        if found.get(n, {}).get("active") is not False:
-            failures.append(f"{n} must be declared `active: false` while weatherorb V1 is frozen")
-    return 7, 7 - len(failures), failures
+    return 6, 6 - len(failures), failures
 
 
 def test_watcher_table_matches_docs():

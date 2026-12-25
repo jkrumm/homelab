@@ -42,8 +42,7 @@ ssh homelab "cd ~/homelab && op run --env-file=.env.tpl -- uptime-kuma/.venv/bin
   it only lists them. To actually delete, run `sync.py --delete-orphans` by hand on
   homelab after a dry-run shows *only* the monitors you mean to drop.
 - **`active: false` pauses a monitor**, push monitors included (converged through
-  pause/resume; a push monitor without the key keeps its live state). The two
-  `WeatherOrb Watchdog` monitors are paused while weatherorb's `ops/V1_FROZEN` exists.
+  pause/resume; a push monitor without the key keeps its live state).
 - **`--export` flattens to top-level groups only** — a monitor nested in a subgroup
   never appears in the `.exported` file; read it with `api.get_monitor(<id>)`.
 - **Groups never notify; a group flip in Kuma's event list is dashboard-only.** A planned
@@ -51,6 +50,7 @@ ssh homelab "cd ~/homelab && op run --env-file=.env.tpl -- uptime-kuma/.venv/bin
   `maxretries: 8` (~8 min at the 60 s retry interval). A heartbeat script under `pipefail`
   never pipes into `head -1` (SIGPIPE kills it silently; `tests/test_pipefail_head.sh`).
 - **Push monitors use `maxretries: 1`** with `retry_interval` ≤ 3600 (time-to-DOWN is
-  `interval + maxretries × retry_interval`); the exceptions are `Software Factory - Push` and `MacMini Drift - Push`
-  (0) and `Home Line - Watchdog` (2), commented in `monitors.yaml`. Wiring a brand-new
-  push monitor end to end is fully agentic; see `docs/decisions.md`.
+  `interval + maxretries × retry_interval`); the exceptions are `Software Factory - Push`, `MacMini Drift - Push`,
+  `MacMini Secret Seed - Push`, `Restic Check Weekly - Push`, `Restic Read Check - Push` and
+  `Restic Restore Drill - Push` (0) and `Home Line - Watchdog` (2), commented in `monitors.yaml`.
+  Creating and wiring a new push monitor: `.claude/rules/uptime-kuma-monitors.md`.

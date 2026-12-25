@@ -230,7 +230,7 @@ exists so a deploy no longer kills a running backup.
 **Failures are visible** in the job log (`~/logs/restic-check.log`,
 `~/logs/restic-restore-check.log`, `FAIL:` lines carry the restic output) and as a `down`
 push with the reason in the monitor message; a job that does not run at all stops the
-heartbeat, and the monitor goes DOWN after its interval plus one retry.
+heartbeat, and the monitor goes DOWN after its interval.
 
 ### Restore drill
 

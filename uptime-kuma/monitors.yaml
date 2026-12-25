@@ -179,7 +179,6 @@ groups:
             maxretries: 5
 
           # Push monitors
-          # NOTE: created by hand before 2026-07-28 — uk-sync CAN create push monitors on UK 2.x (proven when it created MacMini Collie - Push).
           - name: HomeLab Watchdog - Push
             type: push
             interval: 700 # Cron runs every 10 min (600s) + buffer for execution
@@ -199,31 +198,33 @@ groups:
           # ~/.config/uptime-kuma/restic-{check-weekly,check-subset,restore-drill}-push-url.
           # Uptime Kuma caps an interval at 24 days, so the "monthly" jobs run on the 1st
           # and 15th (24 read-back slices a year) and the interval is 20 days.
+          # maxretries 0: with a retry, a reported failure sits PENDING until the next interval.
           - name: Restic Check Weekly - Push
             type: push
             interval: 691200 # 8d — Sunday 10:00 structure check + 1d grace
             timeout: 48
             retry_interval: 3600
-            maxretries: 1
+            maxretries: 0
 
           - name: Restic Read Check - Push
             type: push
             interval: 1728000 # 20d — 1st and 15th 10:00, `--read-data-subset=N/24`
             timeout: 48
             retry_interval: 3600
-            maxretries: 1
+            maxretries: 0
 
           - name: Restic Restore Drill - Push
             type: push
             interval: 1728000 # 20d — 1st and 15th 12:00, sample restored from B2 and sha256-compared
             timeout: 48
             retry_interval: 3600
-            maxretries: 1
+            maxretries: 0
 
           # BetterStack external monitoring (verifies public accessibility)
           - name: Uptime Kuma - Uptime
-            type: http
+            type: keyword
             url: https://uptime.betterstack.com/api/v2/monitors/3001641
+            keyword: '"status":"up"' # the API answers 200 during an outage too
             interval: 130
             timeout: 120
             maxretries: 5
@@ -325,7 +326,6 @@ groups:
       # fails (e.g. expired API key — rotate `op://vps/argo/GARMIN_API_KEY`).
       # The name is historical (the collector is gone) and stays: renaming would mint
       # a new push URL and break argo's heartbeat.
-      # NOTE: created by hand before 2026-07-28 — uk-sync CAN create push monitors on UK 2.x (proven when it created MacMini Collie - Push).
       # Push URL → 1Password common/garmin-collector/PUSH_URL (in `common/` so the
       # VPS service account can read it; argo resolves it as GARMIN_HEARTBEAT_URL).
       - name: Garmin Collector - Push
@@ -337,7 +337,6 @@ groups:
         resend_interval: 1 # re-alert via ntfy every down beat (~12h) while the sync stays broken
 
       # Weekly manual 1Password export backup, run locally from the Mac.
-      # NOTE: created by hand before 2026-07-28 — uk-sync CAN create push monitors on UK 2.x (proven when it created MacMini Collie - Push).
       - name: 1Password Backup - Push
         type: push
         interval: 691200 # 8 days — weekly manual + buffer
@@ -347,15 +346,14 @@ groups:
       # Weekly secrets-cache seed-freshness heartbeat, pushed from the Mac mini
       # (dotfiles/scripts/secrets-freshness-check.sh, weekly LaunchAgent). A
       # miss/down means "the mini's secret cache is stale — run make secrets-seed".
-      # NOTE: created by hand before 2026-07-28 — uk-sync CAN create push monitors on UK 2.x (proven when it created MacMini Collie - Push).
       - name: MacMini Secret Seed - Push
         type: push
         interval: 691200 # 8 days — weekly + buffer
         retry_interval: 3600
-        # 0, or time-to-DOWN is interval + 3 × retry_interval = 32 days. The
+        # 0: it beats weekly, so a retry only holds a reported failure PENDING. The
         # LaunchAgent behind this monitor was dead for 11 days in July 2026 and
         # the monitor never went red — the 8 days above is the whole intent.
-        maxretries: 1
+        maxretries: 0
 
       # Remote-dev readiness on the Mac mini — one composite heartbeat covering
       # herdr-core (the terminal host agents live in), sshd, tailscaled, the
@@ -367,9 +365,9 @@ groups:
       # tag:homelab → tag:mac, so Kuma cannot reach the mini at all. Opening an
       # inbound grant purely for monitoring would be new attack surface for a
       # check the mini can just as well report on itself.
-      # NOTE: created by hand before 2026-07-28 — uk-sync CAN create push monitors on UK 2.x (proven when it created MacMini Collie - Push).
       #
-      # maxretries: 1 everywhere (ops-signals §2): one retry absorbs a single missed beat, and a
+      # maxretries: 1 as the rule (ops-signals §2; exceptions in
+      # .claude/rules/uptime-kuma-monitors.md): one retry absorbs a single missed beat, and a
       # push monitor's time-to-DOWN is `interval + maxretries × retry_interval`. So every push
       # monitor here sets retry_interval to min(interval, 3600) — the default 3 retries at the
       # full interval would alert 4× later than the interval implies, and a single retry at a
@@ -547,12 +545,10 @@ groups:
       # as a perfectly healthy line. linewatch's heartbeat-verdict.ts checks
       # sample freshness for exactly that reason, and its test suite asserts it.
       #
-      # interval 240 + maxretries 0 → time-to-DOWN is 4 min, four heartbeats of
-      # margin. Not a round number: the longest self-recovery in linewatch's
-      # record is 90s (outage id 1 — 3 cycles, IPv4 back 14–16s after showtime
-      # with no intervention), and 240s is 2.7× that, the same threshold the
-      # watchdog spec derives from the same measurement. Shorter pages on blips
-      # the line fixes itself.
+      # interval 240 + maxretries 1 × retry_interval 240 → time-to-DOWN is 8 min.
+      # The longest self-recovery in linewatch's record is 90s (outage id 1 —
+      # 3 cycles, IPv4 back 14–16s after showtime with no intervention), so blips
+      # the line fixes itself do not page.
       #
       # Push URL → 1Password common/linewatch/PUSH_URL, and on the mini at
       # ~/.config/uptime-kuma/linewatch-push-url (chmod 600). A plain file, not
@@ -592,76 +588,6 @@ groups:
         interval: 600
         retry_interval: 600
         maxretries: 2
-
-      # The weatherorb weather-pipeline watchdog on the Mac mini
-      # (weatherorb/src/weatherorb/watchdog/check.py under com.jkrumm.weatherorb.watchdog,
-      # StartInterval 900). Liveness since weatherorb Wave 31: it GETs this URL
-      # unless a service (point API, tileserver) or a launchd job is dead, so
-      # DOWN means a dead service or a gone watchdog/mini. Degraded pipelines
-      # (stale stores, failed rounds, …) page through "WeatherOrb Watchdog
-      # Degraded - Push" below and a GitHub issue. Which check failed is in
-      # weatherorb/var/health.json on the mini.
-      #
-      # interval 2100 = 2× the 900s cadence + buffer, maxretries: 0 →
-      # time-to-DOWN 35 min. One skipped cycle must not page; the doubling is
-      # the same sizing as MacMini Dev Host - Push above.
-      #
-      # Push URL lives in the mini's LaunchAgent plist
-      # (~/Library/LaunchAgents/com.jkrumm.weatherorb.watchdog.plist,
-      # EnvironmentVariables → WEATHERORB_HEARTBEAT_URL — untracked local config,
-      # never in the public weatherorb repo). The watchdog also resolves
-      # op://mini/weatherorb/uptime-kuma from the mini's secrets cache
-      # when the env var is absent (see check.py), so that 1Password item is
-      # the URL's durable home once seeded.
-      # PAUSED while weatherorb V1 is frozen: its `make down` disables the nine
-      # launchd labels while ops/V1_FROZEN exists (weatherorb 69cf4a07), so this
-      # heartbeat stops by design. Remove `active: false` when weatherorb's
-      # ops/V1_FROZEN is gone or V2 brings its own watchdog. Deliberately not
-      # routed to weatherorb: an alert there would start an incident lead.
-      - name: WeatherOrb Watchdog - Push
-        type: push
-        active: false
-        interval: 2100
-        timeout: 48
-        retry_interval: 2100
-        maxretries: 1
-
-      # The degraded half of the split push (weatherorb ADR 0019, Wave 31). Since
-      # the split, "WeatherOrb Watchdog - Push" above is liveness — the watchdog
-      # pushes it unless a service or launchd job is dead — and this one is pushed
-      # only while no warden-routed check fails (src/weatherorb/watchdog/heartbeat.py).
-      # Every such failure is also a GitHub issue through ops.alert; this monitor is
-      # warden's second signal if that issue path breaks. Same 2100 s / maxretries 0
-      # sizing as the liveness monitor → time-to-DOWN 35 min. Push URL on the mini at
-      # ~/.config/uptime-kuma/weatherorb-degraded-push-url (chmod 600) — plain file.
-      # PAUSED while weatherorb V1 is frozen: its `make down` disables the nine
-      # launchd labels while ops/V1_FROZEN exists (weatherorb 69cf4a07), so this
-      # heartbeat stops by design. Remove `active: false` when weatherorb's
-      # ops/V1_FROZEN is gone or V2 brings its own watchdog. Deliberately not
-      # routed to weatherorb: an alert there would start an incident lead.
-      - name: WeatherOrb Watchdog Degraded - Push
-        type: push
-        active: false
-        interval: 2100
-        timeout: 48
-        retry_interval: 2100
-        maxretries: 1
-
-      # The WeatherOrb V2 site record (weatherorb scripts/v2_sites/record.sh under
-      # com.jkrumm.orb.site-record on the Mac mini, every 3 h; its fetch and cut run on
-      # the VPS). Each pass pushes up, or status=down with the reason: a failed step, a
-      # file failing two passes in a row, a model directory without a new run for 24 h,
-      # a day over the 2 GiB cap, the HDD under 2 TB free. That down is weatherorb's P2
-      # check (09-ops 4.3) and IS routed to weatherorb through the factory door: it files
-      # an Issue. interval 21600 = the 3 h cadence + a pass of up to 3 h. Push URL on the
-      # mini at ~/.config/uptime-kuma/weatherorb-site-record-push-url (chmod 600).
-      - name: WeatherOrb Site Record - Push
-        active: false  # paused 2026-11-15: WeatherOrb V1 frozen during the V2 rewrite
-        type: push
-        interval: 21600
-        timeout: 48
-        retry_interval: 3600
-        maxretries: 1
 
   # ============================================
   # Hermes Agent — runs locally on Mac Mini, not on HomeLab.
@@ -753,7 +679,6 @@ groups:
         type: group
         interval: 205
         monitors:
-          # NOTE: created by hand before 2026-07-28 — uk-sync CAN create push monitors on UK 2.x (proven when it created MacMini Collie - Push).
           # After creating: copy push URL → 1Password vps/config/UPTIME_KUMA_PUSH_URL
           - name: Postgres - Backup - Push
             type: push
@@ -768,6 +693,25 @@ groups:
             interval: 120 # 2 min — cron runs every 60s + buffer
             timeout: 48
             retry_interval: 120
+            maxretries: 1
+
+          # Nightly VPS backups (jkrumm/vps scripts/backup-email-gateway.sh and
+          # backup-draw-objects.sh). Push URLs:
+          #   op://vps/config/UPTIME_KUMA_EMAIL_GATEWAY_BACKUP_PUSH_URL
+          #   op://vps/config/UPTIME_KUMA_DRAW_OBJECTS_BACKUP_PUSH_URL
+          # Both were paused by hand until their sender exists (a push monitor without a
+          # beat goes DOWN); the sender's change resumes them (api.resume_monitor). No
+          # `active:` key, so the sync keeps whatever state Kuma holds.
+          - name: EmailGateway - Backup - Push
+            type: push
+            interval: 90000 # 25h — daily cron at 03:45 + buffer
+            retry_interval: 3600
+            maxretries: 1
+
+          - name: Draw Objects - Backup - Push
+            type: push
+            interval: 90000 # 25h — daily cron at 03:50 + buffer
+            retry_interval: 3600
             maxretries: 1
 
           # Image CDN (imgproxy) — TWO monitors on purpose, they fail differently.
@@ -926,19 +870,28 @@ groups:
         interval: 170
         cloudflare_bypass: true
 
-      - name: Photos - Uptime
+      - name: Jkrumm - HTTP
         type: http
+        url: https://jkrumm.com/
+        cloudflare_bypass: true
+
+      - name: Basalt UI - HTTP
+        type: http
+        url: https://basalt-ui.com/
+        cloudflare_bypass: true
+
+      - name: RollHook Website - HTTP
+        type: http
+        url: https://rollhook.com/
+        cloudflare_bypass: true
+
+      - name: Photos - Uptime
+        type: keyword
         url: https://uptime.betterstack.com/api/v2/monitors/3670427
+        keyword: '"status":"up"' # the API answers 200 during an outage too
         interval: 145
         timeout: 120
         maxretries: 5
         headers:
           Authorization: 'Bearer ${BETTERSTACK_API_KEY}'
         cloudflare_bypass: true
-
-      # Disabled monitors
-      # - name: SnowFinder
-      #   type: http
-      #   url: https://snow-finder.jkrumm.dev/
-      #   active: false
-      #   cloudflare_bypass: true
