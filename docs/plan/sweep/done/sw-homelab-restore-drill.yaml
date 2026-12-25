@@ -1,7 +1,9 @@
 title: "The restore drill fails on an empty source and checks the newest database dump"
 kind: chore
 prio: 20
-after: [sw-homelab-watchdog-disk]
+after: [ sw-homelab-watchdog-disk ]
+issue: 11160
+outcome: done
 facts:
   why: |-
     - The drill samples three files per source it happens to find and wants ten in total (scripts/restic-restore-check.sh:33). A source folder that became empty passes the nightly push and the drill.
