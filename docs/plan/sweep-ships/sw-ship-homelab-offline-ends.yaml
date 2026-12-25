@@ -9,19 +9,19 @@ paths:
 facts:
   why: |-
     Four gaps of c27f47f9b (row sw-homelab-watchdog-offline), each walked by a second reader; the second is older.
-    1. Without credentials a Docker restart skips the restore of the VPN stack with the line "vpn-watchdog will handle it". That one needs the same credentials, fails once and then blocks itself by its sentinel file. When 1Password answers again nothing makes up for the skip.
+    1. Without credentials a Docker restart skips the restore of the VPN stack with the line "vpn-watchdog will handle it". That one needs the same credentials, fails once and is then blocked by its sentinel file; nothing makes up for the skip.
     2. With the manual flag set, a failure of the outside monitor alone keeps the flag, the state and all self-healing suspended although every local check passes.
     3. The end of an outside-only failure is no longer reported: the state is 0 already and the hold file goes without a word.
     4. State 3 without credentials holds each failure. When a lost internet led there and Docker is down after it, the plain daemon restart, which needs no credentials, is never tried. Re-check each line before acting.
   what: |-
     scripts/homelab_watchdog.sh:883 and 930-935 (restore_vpn_stack skipped), 1734-1798 (perform_health_checks, the flagged branch), 307 and 1555-1659 (the hold file), 1443-1504 (the hold at state 3). homelab-private scripts/vpn-watchdog.sh and vpn-cycle.sh (for reading).
   change: |-
-    1. The skip leaves a state file and says that the next run with credentials restores the stack. In main, before the flag branch: with credentials, the file and a healthy Docker, remove the file and call restore_vpn_stack, unless gluetun already runs healthy.
+    1. The skip leaves a state file and says that the next run with credentials restores the stack. In main, before the flag branch: with credentials, the file and a healthy Docker, remove the file, then call restore_vpn_stack unless gluetun already runs healthy. restore_vpn_stack calls vpn-cycle.sh with `--no-build` and 900 s, as run_self_healing_cycle does: a cold build outran 300 s on 2026-11-15, and after a cut the sentinel lets nothing retry.
     2. perform_health_checks sets a flag of its own for the local checks (disk, internet, internal, Docker). The flagged branch tests that at both places.
     3. When the hold file goes because outside access is back: one log line and one message "External Access Restored".
     4. In the guard at state 3: internet up, Docker or the internal monitor down and no marker file: set the marker, restart the daemon once, state 0 on success, else hold. The Docker path sets the same marker, so it keeps its single restart; state 0 removes it.
   acceptance: |-
-    - One sequence test each, red before: 1Password and Docker down, then back: vpn-cycle is called once and not again; flag set, only the outside down: flag gone, state 0, and with Docker down the flag stays; the end of the hold sends one message; state 3 by a lost internet, then Docker down: exactly one daemon restart, then hold.
+    - One sequence test each, red before: 1Password and Docker down, then back: vpn-cycle is called once, with --no-build, and not again; flag set, only the outside down: flag gone, state 0, and with Docker down the flag stays; the end of the hold sends one message; state 3 by a lost internet, then Docker down: exactly one daemon restart, then hold.
     - make check passes. No test on the live host.
   decided: |-
     The sweep's: the smallest change that closes the fault.
