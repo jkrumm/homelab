@@ -1,0 +1,21 @@
+title: "A Docker restart that fails or is slow still leaves a note to restore the VPN stack"
+kind: bug
+prio: 35
+paths:
+  - scripts/homelab_watchdog.sh
+  - tests/test_watchdog_decisions.sh
+  - docs/watchdog-behaviors.md
+facts:
+  why: |-
+    8f712ae65 (row sw-ship-homelab-hung-docker) writes the pending restore before a restart only when 1Password is away. With credentials, a restart that fails, a compose call that fails or containers that are not ready in time end the function without a restore and without a note. Docker is healthy in the next run, the state is reset, and the VPN stack stays down until 03:00.
+  what: |-
+    scripts/homelab_watchdog.sh:1036-1037, 1067, 1103-1122 (restart_docker_services), 1219-1221 (force_docker_cleanup), docs/watchdog-behaviors.md section 9.
+  change: |-
+    Both functions write the pending file before they stop or restart Docker, with credentials or without. Only the marker of the single offline restart stays tied to missing credentials. restore_vpn_stack removes the file when it runs, and a healthy stack is skipped as today.
+  acceptance: |-
+    - New tests, red before, with credentials: the restart fails and Docker is back in the next run: one vpn-cycle with --no-build, none in the run after; the same for a failed compose call in the cleanup.
+    - make check passes. Nothing runs on the live host.
+  decided: |-
+    The sweep's: the smallest change that closes the fault. A second reader confirmed it by walking the code. Re-check each line before acting; drop a point that no longer holds and say so.
+  not: |-
+    The wait for the containers and the ladder.
