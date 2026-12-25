@@ -5,6 +5,8 @@ paths:
   - scripts/homelab_watchdog.sh
   - tests/test_watchdog_decisions.sh
   - docs/backups.md
+issue: 11209
+outcome: done
 facts:
   why: |-
     1. check_docker_health calls "docker ps" without a limit. When the daemon takes the connection and never answers, the run hangs there, holds its lock and every later run ends at once, so no repair is ever reached. Older than the sweep.
