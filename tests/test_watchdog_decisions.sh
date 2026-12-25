@@ -249,7 +249,8 @@ systemctl() {
   call "systemctl $*"
 }
 docker() {
-  if [[ "$1" == exec ]]; then is restic 1; return; fi
+  # pgrep's own codes: 0 found, 1 none; "hang" is the 124 of a probe that timed out
+  if [[ "$1" == exec ]]; then ! is restic hang || return 124; is restic 1; return; fi
   if [[ "$1" == inspect ]]; then cat "$W/containers"; return; fi
   if [[ "$1" == ps ]]; then
     if [[ "$2" == -q || "$2" == -aq ]]; then echo c0ffee; elif is docker 1; then echo "${3#name=}"; fi
@@ -456,6 +457,7 @@ check "remount, Docker up: succeeds" test "$RC" = 0
 check "remount restarts exactly the HDD containers" test "$(restarted)" = "samba,karakeep,jellyfin-like,restic-backup"
 check "remount leaves Docker running" not grep -qE 'systemctl (stop|restart|start) docker' "$W/calls"
 check "remount runs no compose up" not called "compose up"
+check "remount restores the VPN stack" logged "vpn-cycle.sh not found"
 
 # restic running during the remount: the backup container waits for a later run
 fresh; containers; world disk=0 restic=1; remount
@@ -516,5 +518,10 @@ fresh; world docker=0 restic=1; echo 3 > "$WATCHDOG_STATE_DIR/state"; run
 check "held cleanup: run ends" ended
 check "held cleanup: Docker untouched" not grep -qE 'systemctl (stop|restart) docker' "$W/calls"
 check "held cleanup: state stays 3" state_is 3
+
+# A probe that does not answer is not an idle backup
+fresh; world docker=0 restic=hang; run
+check "restic probe times out: Docker untouched" not grep -qE 'systemctl (stop|restart) docker' "$W/calls"
+check "restic probe times out: state stays 0" state_is 0
 
 exit "$fail"

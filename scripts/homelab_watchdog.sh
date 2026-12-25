@@ -671,9 +671,13 @@ hdd_reattach_containers() {
     restore_vpn_stack
 }
 
-# Any restic process in the backup container: backup, check or restore drill
+# Any restic process in the backup container: backup, check or restore drill. Only exit 1
+# means none (no process, container stopped, Docker down): a timeout or any other status is
+# an unanswered probe and counts as running.
 restic_running() {
-    timeout "$HEALTH_CHECK_TIMEOUT" docker exec "$BACKUP_CONTAINER" pgrep -x restic >/dev/null 2>&1
+    local rc=0
+    timeout "$HEALTH_CHECK_TIMEOUT" docker exec "$BACKUP_CONTAINER" pgrep -x restic >/dev/null 2>&1 || rc=$?
+    ((rc != 1))
 }
 
 restart_pending_backup_container() {
