@@ -119,7 +119,7 @@ After editing `monitors.yaml`:
    ```
 
    - `[CREATE]` on a name you didn't add → drift (likely a UI rename); reconcile YAML before syncing.
-   - `[ORPHANS]` → live monitor missing from YAML; either re-add it or pass `--delete-orphans` deliberately.
+   - `[ORPHANS]` → live monitor missing from YAML; either re-add it or delete it deliberately with `make uk-delete-orphans`.
    - `[ERROR]` → param shape mismatch; fix YAML, never let sync swallow it.
 
 3. Apply with `make uk-sync` (which `git pull`s on homelab first).

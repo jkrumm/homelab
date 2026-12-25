@@ -13,7 +13,7 @@
 | `make ntfy-subscribe` | Subscribe the owner's ntfy account to every topic in `config/ntfy/topics.txt` (`TEST=1` sends one message per topic); ntfy-mac follows the account — `docs/ntfy.md` |
 | `make docker-df` / `docker-prune` | Disk usage — bounded cleanup (see `docs/decisions.md`) |
 | `make caddy-reload`       | Force-recreate Caddy (after Caddyfile changes)           |
-| `make uk-sync` / `uk-dry-run` / `uk-export` | Apply / preview / export Uptime Kuma monitors (`uptime-kuma/AGENTS.md`) |
+| `make uk-sync` / `uk-dry-run` / `uk-delete-orphans` | Apply / preview / delete orphaned Uptime Kuma monitors (`uptime-kuma/AGENTS.md`) |
 | `make test`               | `uv run tests/test_uptime_kuma_sync_guard.py` + `bash tests/test_setup_cron_replay.sh` + `bash tests/test_pipefail_head.sh` + `bash tests/test_ntfy_topics.sh` — local, no network, no server |
 | `make check`              | All local validation: compose config + YAML/shell lint + `make test` (see AGENTS.md → Validate) |
 | `make verify`             | Probe production: status page + every active Kuma monitor via Argo — exit 0 = none DOWN (see AGENTS.md → Verify & Monitor) |
