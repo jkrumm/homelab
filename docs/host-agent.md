@@ -17,11 +17,13 @@ service; one cannot do both. The VPS probe's HTTP checks are not run here; its I
 
 **Internet line.** `host-probe` runs the `icmp_check` receiver every 60 s, 3 echo requests per target, to 1.1.1.1 (Cloudflare) and 8.8.8.8 (Google): the same two targets as the VPS probe, so one reader serves both sites (`host.name` tells them apart, `service.name=host-probe` on both). It lives in `host-probe` and not `host-agent` because unprivileged ICMP needs the `ping_group_range` Docker sets in a bridge container; the host namespace has none to use. The receiver has no target name: the resolver is the `net.peer.name` resource attribute (the address, `net.peer.ip` the same). No gateway probe (its address stays out of the repo), no speed test, no alerting. Metrics: see Internet line metrics below.
 
-**Image.** The vps repo publishes no image, so it is built on the server from `packages/host-agent` (`Dockerfile` and
-`manifest.yaml` copied from the vps repo's `agent/`; this `Dockerfile` adds the `waitfor` start gate). `make host-agent-deploy` builds (the `lowprio` builder, a
+**Image.** The vps repo publishes no image, so it is built on the server from `packages/host-agent` (the
+`Dockerfile`, which adds the `waitfor` start gate) and the vps repo's `agent/` as the named build context `agent`, pinned to a
+full commit in `docker-compose.yml` (`x-host-agent-build`): `manifest.yaml` and `patch-exporter.sh` come from there. `make host-agent-deploy` builds (the `lowprio` builder, a
 first build is several minutes of one slow core) and recreates both; a plain `make deploy` builds them only when the image is
-missing. To bump the collector: change the version in `manifest.yaml`, `Dockerfile`, the `image:` tag in `docker-compose.yml` and the
-`service.version` lines in `config/host-agent/host.yaml` and `probe.yaml`, then `make host-agent-deploy`; keep it in step with the vps repo.
+missing. To bump the collector or take a vps fix: change the pinned commit and the `image:` tag in `docker-compose.yml`, the builder
+version (`OCB_VERSION`) and base images in the `Dockerfile`, and the `service.version` lines in `config/host-agent/host.yaml` and
+`probe.yaml`, then `make host-agent-deploy`.
 
 **Start gate.** `host-probe` runs `waitfor` (a static Go binary in the image, `packages/host-agent/waitfor`) as its entrypoint: it polls the socket proxy's `/_ping` and execs the collector once that answers, so a boot that starts `host-probe` first keeps it running with no restart. `host-agent` keeps the image's own entrypoint. While the proxy is down `host-probe` logs the wait and sends nothing. Revert: drop the `entrypoint`/`command` lines in `docker-compose.yml` and the `waitfor` lines in the Dockerfile.
 
@@ -38,6 +40,8 @@ browser bundles embed; it is a copy of `op://vps/argo/HYPERDX_API_KEY_PROD` beca
 
 **Queue.** The exporter queue is on a named volume per container (`host-agent-queue`, `host-probe-queue`) and retries never
 give up: samples collected while the line or ClickStack is down arrive afterwards with the timestamps they were collected with.
+Retried are a failed connection, 429 and every 5xx but 501, Cloudflare's 530 included (the vps repo's patch; the stock
+exporter retries only 429, 502, 503 and 504). Any other status drops the batch.
 Both volumes live under `/var/lib/docker/volumes`; they are not backed up (nothing in them outlives a gap).
 
 **Temperature.** Not collected: the 0.165.0 hostmetrics receiver has no hardware scraper (the module holds cpu, disk,

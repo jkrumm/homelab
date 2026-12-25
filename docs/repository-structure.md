@@ -10,7 +10,7 @@ homelab/
 ├── setup.sh                 # Initial server setup (idempotent)
 ├── packages/
 │   ├── proton-bridge/       # Proton Mail Bridge image (Dockerfile, entrypoint, bridge.pol)
-│   └── host-agent/          # Metrics agent image: Dockerfile + ocb manifest copied from the vps repo (docs/host-agent.md)
+│   └── host-agent/          # Metrics agent image: Dockerfile and start gate; manifest and patch from the vps repo (docs/host-agent.md)
 ├── scripts/                 # Operational scripts
 │   ├── homelab_watchdog.sh  # Self-healing health monitor (root crontab, every 10 min)
 │   └── host-tuning.sh       # Root, idempotent: RAPL package power cap + unattended-upgrades reboot time (`sudo` by hand; setup.sh calls it)

@@ -1,5 +1,12 @@
 name: homelab
 
+# The one build of host-agent and host-probe. `agent` is the vps repo's agent/ (public) at a full commit, never a branch:
+# manifest.yaml and patch-exporter.sh come from there, so both sites run the same collector (docs/host-agent.md).
+x-host-agent-build: &host-agent-build
+  context: packages/host-agent
+  additional_contexts:
+    agent: https://github.com/jkrumm/vps.git#d98465d060a0a8570beedd1fd038c3dee6bf0741:agent
+
 services:
   # Read-only socket proxy for monitoring services (Dozzle, host-probe, UptimeKuma)
   # POST=0 — no write operations possible
@@ -153,17 +160,16 @@ services:
       glance.hide: false
 
   # host-agent and host-probe — host and container metrics into the estate's ClickStack (the VPS), in two containers like the
-  # VPS pair (docs/host-agent.md). A slim OpenTelemetry Collector built from packages/host-agent (Issue 2055's agent; the vps repo
-  # publishes no image). host-agent shares the host network namespace because the network scraper reads /proc/net/dev, which
+  # VPS pair (docs/host-agent.md). A slim OpenTelemetry Collector built from packages/host-agent and the vps repo's agent/
+  # (Issue 2055's agent; that repo publishes no image). host-agent shares the host network namespace because the network scraper reads /proc/net/dev, which
   # shows the namespace of the reading process, and mounts the host filesystem read-only for the filesystem and disk scrapers.
   # host-probe runs on a bridge network because docker_stats reaches the read-only socket proxy by name (never the raw
   # socket). Both send OTLP/HTTP with the ingestion key to otel.jkrumm.com; the exporter queue is on a volume, so a line
   # outage loses nothing and the samples keep their timestamps. Built on the server (`make host-agent-deploy`, lowprio
   # builder), never pulled; Watchtower ignores them. cpus/cpu_shares: a guest of the 4-core box (docs/ssh-and-batch.md).
   host-agent:
-    build:
-      context: packages/host-agent
-    image: host-agent:0.165.0-waitfor
+    build: *host-agent-build
+    image: host-agent:0.165.0-vps-d98465d
     container_name: host-agent
     restart: unless-stopped
     network_mode: host
@@ -197,9 +203,8 @@ services:
       com.centurylinklabs.watchtower.enable: 'false'
 
   host-probe:
-    build:
-      context: packages/host-agent
-    image: host-agent:0.165.0-waitfor
+    build: *host-agent-build
+    image: host-agent:0.165.0-vps-d98465d
     container_name: host-probe
     # docker_stats connects once at start and exits the collector when the proxy is not listening yet (a host boot
     # race). waitfor (packages/host-agent/waitfor) holds the collector back until the proxy answers, then execs it.
