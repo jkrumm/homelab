@@ -112,14 +112,18 @@ When adding either type, leave a comment in `monitors.yaml` pointing to the 1Pas
 After editing `monitors.yaml`:
 
 1. Every entry under `monitors:` that has no `type: group` must have a ` - <Type>` suffix matching the table above (`Home Line - Watchdog` is the exception), and the suffix must agree with the entry's `type:` field.
-2. Run `make uk-dry-run`. Pipe through this filter — empty output means safe to apply:
+2. Run `make uk-dry-run`. A run that failed prints nothing a filter would know, so check its exit code first, then read the lines:
 
    ```bash
-   make uk-dry-run 2>&1 | grep -E "ORPHANS|CREATE|ERROR"
+   make uk-dry-run > /tmp/uk-dry-run.log 2>&1; echo "rc=$?"
+   grep -E "CREATE|ORPHANS|UPDATE|NOTIFY-DRIFT|ERROR" /tmp/uk-dry-run.log
    ```
+
+   Anything but `rc=0` means nothing was checked: read the log. With `rc=0`:
 
    - `[CREATE]` on a name you didn't add → drift (likely a UI rename); reconcile YAML before syncing.
    - `[ORPHANS]` → live monitor missing from YAML; either re-add it or delete it deliberately with `make uk-delete-orphans`.
+   - `[UPDATE]` / `[NOTIFY-DRIFT]` on a monitor you didn't edit → live state differs from YAML; applying overwrites it.
    - `[ERROR]` → param shape mismatch; fix YAML, never let sync swallow it.
 
 3. Apply with `make uk-sync` (which `git pull`s on homelab first).

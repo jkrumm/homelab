@@ -55,8 +55,8 @@ disk. Which path holds what: `docs/secrets.md`.
 Server operations go through `make` targets, never raw `docker compose` on the server: every target
 wraps `op run` and SSH, and a raw call can miss a secret. Common: `make deploy`, `make up`/`down`,
 `make restart svc=<name>`, `make logs svc=<name>`, `make caddy-reload` (after Caddyfile edits),
-`make uk-sync`/`uk-dry-run`; `make help` lists all. `make deploy`, `up` and `restart` refuse while
-a restic process runs (`FORCE=1` overrides): a recreate kills a running backup. The start order
+`make uk-sync`/`uk-dry-run`; `make help` lists all. `make deploy`, `up`, `down`, `restart` and `restic-deploy` refuse
+while a restic process runs (`FORCE=1` overrides): a recreate kills a running backup. The start order
 (socket proxy first, cloudflared last), the Watchtower opt-outs, the full target table and the
 secret flow: `docs/docker-operations.md`. Build cache and push-monitor rationale: `docs/decisions.md`.
 

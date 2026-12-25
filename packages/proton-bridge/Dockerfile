@@ -41,8 +41,10 @@ ENV HOME=/data GNUPGHOME=/data/.gnupg
 # 0.0.0.0:143 and :25 -> them.
 EXPOSE 25 143
 
+# One match per socat listener and one for Bridge. The brackets keep `pgrep -f` from matching the
+# shell that runs this check, whose command line holds the patterns.
 HEALTHCHECK --interval=60s --timeout=5s --start-period=30s --retries=3 \
-  CMD pgrep -x socat >/dev/null && pgrep -f bridge >/dev/null || exit 1
+  CMD pgrep -f 'TCP-LISTEN:14[3],' >/dev/null && pgrep -f 'TCP-LISTEN:2[5],' >/dev/null && pgrep -f 'bridg[e]' >/dev/null || exit 1
 
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["daemon"]

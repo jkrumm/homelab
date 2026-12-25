@@ -8,9 +8,8 @@
 
 > ⚠ **A deploy does not reload the excludes file.** It is bind-mounted as a single file
 > (`./restic-excludes.txt:/excludes.txt:ro`), so Docker binds the *inode*, and `git pull` replaces
-> the file. `make deploy` and `make restic-deploy` run `up -d`, which keeps the container and its
-> old inode. After a push: `make deploy` (it pulls; `make restart` does not), then
-> `make restart svc=restic-backup` while restic is idle, then check
+> the file. `make deploy` runs `up -d`, which keeps the container and its old inode. After a
+> push: `make restic-deploy` (pulls and recreates, refused while restic runs), then check
 > `ssh homelab docker exec restic-backup cat /excludes.txt`.
 
 The `build`, `dist`, `target` and `.cache` excludes apply under `/sources/Dev` only: in other
@@ -142,7 +141,7 @@ proven to hold the file's sha256 (weatherorb ADR 0009). The earlier hourly ssh p
 | Command | What it does | Where |
 | - | - | - |
 | `make restic-init` | One-time repo init (only runs once) | Mac (admin key) |
-| `make restic-deploy` | Deploy/refresh container | Mac → SSH |
+| `make restic-deploy` | Pull and recreate the container | Mac → SSH |
 | `make restic-run` | Trigger unscheduled backup now | Mac → SSH |
 | `make restic-snapshots` | List snapshots | Mac → SSH (container key) |
 | `make restic-stats` | Repo size + dedup ratio | Mac → SSH (container key) |

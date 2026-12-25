@@ -33,6 +33,10 @@ FOREIGN="0 3 * * * /usr/local/bin/backup.sh"
 # "no crontab for" failure, which the block's read-abort check keys on.
 crontab() {
   if [ "$1" = "-l" ]; then
+    if [ -n "${CRON_UNREADABLE:-}" ]; then
+      echo "crontabs/root: Permission denied" >&2
+      return 1
+    fi
     if [ -s "$CRON_STORE" ]; then
       cat "$CRON_STORE"
     else
@@ -46,6 +50,12 @@ crontab() {
 
 fail=0
 
+# The block runs in a child bash under setup.sh's own `set -euo pipefail`: an unguarded
+# failing command ends the replay there as it would end setup.sh.
+export -f crontab
+export WATCHDOG_SCRIPT CRON_ENTRY BLOCK
+run_block() { bash -c 'set -euo pipefail; eval "$BLOCK"'; }
+
 # run_case <desc> <want> <seed>
 #   want = "noop"   -> the spool must be byte-identical to the seed and reported
 #                      "already present"
@@ -55,13 +65,12 @@ run_case() {
   local tmpdir out store pass=1
   tmpdir="$(mktemp -d)"
   CRON_STORE="$tmpdir/crontab"
-  # Read by the eval'd block below (shellcheck can't see into eval).
-  # shellcheck disable=SC2034
+  export CRON_STORE CRON_BACKUP
   CRON_BACKUP="$tmpdir/crontab.backup"
   if [ -n "$seed" ]; then
     printf '%s\n' "$seed" > "$CRON_STORE"
   fi
-  out="$(eval "$BLOCK")"
+  out="$(run_block)" || { echo "FAIL [$desc]: the block failed" >&2; pass=0; }
   store="$(cat "$CRON_STORE" 2>/dev/null || true)"
 
   if [ "$want" = "noop" ]; then
@@ -98,6 +107,21 @@ $CRON_ENTRY"               "$FOREIGN"
 # After (vi) the spool holds exactly one watchdog line, so a second run is a no-op.
 run_case "second run after foreign" "noop"                     "$FOREIGN
 $CRON_ENTRY"
+
+# A crontab that cannot be read must stop the block with nothing written.
+unreadable_case() {
+  local tmpdir rc=0
+  tmpdir="$(mktemp -d)"
+  export CRON_STORE="$tmpdir/crontab" CRON_BACKUP="$tmpdir/crontab.backup"
+  printf '%s\n' "$FOREIGN" > "$CRON_STORE"
+  CRON_UNREADABLE=1 run_block >/dev/null 2>&1 || rc=$?
+  if [ "$rc" -eq 0 ] || ! printf '%s\n' "$FOREIGN" | cmp -s - "$CRON_STORE"; then
+    echo "FAIL [unreadable crontab]: rc=$rc (want non-zero), spool: $(cat "$CRON_STORE")" >&2
+    fail=$((fail + 1))
+  fi
+  rm -rf "$tmpdir"
+}
+unreadable_case
 
 if [ "$fail" -ne 0 ]; then
   echo "test_setup_cron_replay: $fail case(s) failed" >&2

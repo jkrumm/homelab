@@ -38,6 +38,13 @@ check "paused DOWN is ignored" 0 "OK:" "$(list "$up" "$(m 4 paused http false 0 
 check "DOWN group is ignored" 0 "OK:" "$(list "$up" "$(m 5 grp group true 0 '"2026-11-15T12:00:00Z"')")"
 check "push with no beat is not yet due" 0 "OK:" "$(list "$up" "$(m 6 fresh push true 0 null)")"
 check "PENDING is a note, not a failure" 0 "pending (retrying): slow" "$(list "$up" "$(m 7 slow http true 2 '"2026-11-15T12:00:00Z"')")"
+# Argo's stamps have milliseconds; jq writes them without, so they are added back.
+stamp() { jq -nr --argjson ago "$1" '(now - $ago | floor | todateiso8601) | sub("Z$"; ".123Z")'; }
+link() { printf '{"status":"stale","lastUpdatedAt":%s,"monitors":[%s]}' "$1" "$up"; }
+
+check "a short reconnect is a note" 0 "NOTE: Argo monitor list status is 'stale'" "$(link "\"$(stamp 30)\"")"
+check "a list older than five minutes fails" 1 "not current" "$(link "\"$(stamp 600)\"")"
+check "a not-ready list with no stamp fails" 1 "not current" "$(link null)"
 check "empty list fails" 1 "no monitor list" '{"status":"ready","monitors":[]}'
 check "not a list fails" 1 "no monitor list" '{"error":"unauthorized"}'
 

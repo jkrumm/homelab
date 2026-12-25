@@ -49,6 +49,8 @@ run "between 85 and 90 does not clear" "" 86000 86000 86000
 run "under 85 clears once" "$COOL" 80000 80000 80000 80000
 reset; run "hot, cool, hot alerts each crossing" "$HOT$COOL$HOT" 92000 92000 92000 80000 80000 80000 92000 92000 92000
 reset; run "an unreadable sensor does nothing" "" "" "n/a"
+[[ ! -e "$THERMAL_SAMPLES_FILE" ]] && echo "ok: an unreadable sensor writes no sample" \
+  || { echo "FAIL: an unreadable sensor wrote a sample"; fail=1; }
 
 rm -rf "$WATCHDOG_HWMON_ROOT/hwmon1"
 reset; NOTES=""; check_thermal; [[ -z "$NOTES" && ! -e "$THERMAL_SAMPLES_FILE" ]] \

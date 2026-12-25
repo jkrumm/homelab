@@ -43,7 +43,7 @@ DB="restore_check"
 log() { echo "$(date -Iseconds) $*"; }
 die() { log "FAIL: $*"; exit 1; }
 
-manifest_day="$(find "$DEST/manifest" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' -printf '%f\n' 2> /dev/null | sort | tail -1)"
+manifest_day="$(find "$DEST/manifest" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' -printf '%f\n' | sort | tail -1)" || die "no manifest snapshot: could not list $DEST/manifest"
 [ -n "$manifest_day" ] || die "no manifest snapshot under $DEST/manifest — has the mini pushed one?"
 INDEX="$DEST/manifest/$manifest_day/INDEX"
 LOST="$DEST/manifest/$manifest_day/LOST"
@@ -100,7 +100,7 @@ awk -F'  ' -v d="$date_arg" '
 echo
 
 # 3. Restore the day's dump into a throwaway postgres.
-dump="$(find "$DEST/dumps/$date_arg" -maxdepth 1 -name '*.dump' 2> /dev/null | sort | tail -1)"
+dump="$(find "$DEST/dumps/$date_arg" -maxdepth 1 -name '*.dump' | sort | tail -1)" || die "no readable dump: could not list $DEST/dumps/$date_arg"
 [ -n "$dump" ] && [ -r "$dump" ] || die "no readable dump under $DEST/dumps/$date_arg"
 log "dump: ${dump#"$DEST"/} ($(du -h "$dump" | cut -f1))"
 

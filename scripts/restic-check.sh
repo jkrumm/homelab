@@ -83,7 +83,13 @@ fi
 STALE_LOCK_H="${STALE_LOCK_H:-36}"
 now="$(date +%s)"
 stale=0
-for id in $(docker exec "$CONTAINER" restic list locks --no-lock 2>/dev/null); do
+if ! locks="$(docker exec "$CONTAINER" restic list locks --no-lock 2>"$out")"; then
+  cat "$out"
+  log "FAIL: could not list repo locks"
+  heartbeat down "could not list repo locks: $(tail -n 3 "$out" | tr '\n' ' ' | cut -c1-200)"
+  exit 1
+fi
+for id in $locks; do
   t="$(docker exec "$CONTAINER" restic cat lock "$id" --no-lock 2>/dev/null | jq -r '.time // empty')"
   [ -n "$t" ] || continue
   if [ $(( now - $(date -d "$t" +%s) )) -gt $(( STALE_LOCK_H * 3600 )) ]; then

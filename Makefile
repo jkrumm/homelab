@@ -75,13 +75,13 @@ help: ## Show all targets
 	@echo "    make builder-setup       Low-weight buildx builder (image builds yield to the stack)"
 	@echo ""
 	@echo "  Infrastructure"
-	@echo "    make caddy-reload        Force-recreate Caddy (picks up Caddyfile changes)"
+	@echo "    make caddy-reload        git pull + force-recreate Caddy (picks up Caddyfile changes)"
 	@echo "    make uk-sync             git pull + apply all Uptime Kuma monitors (public + private)"
 	@echo "    make uk-dry-run          git pull + preview Uptime Kuma monitor changes"
 	@echo "    make uk-delete-orphans  Apply, then delete monitors the config does not name (both config files must load)"
 	@echo ""
 	@echo "  Restic Backup (Homelab → Backblaze B2)"
-	@echo "    make restic-deploy       Deploy/refresh restic-backup container"
+	@echo "    make restic-deploy       git pull + recreate restic-backup container"
 	@echo "    make restic-run          Trigger an unscheduled backup right now"
 	@echo "    make restic-logs         Follow restic-backup logs"
 	@echo "    make restic-snapshots    List snapshots in the B2 repo"
@@ -108,7 +108,7 @@ restart: _restic-idle ## Force-recreate a single service: make restart svc=<name
 	@[ -n "$(svc)" ] || { echo "ERROR: Specify service — make restart svc=<name>"; exit 1; }
 	$(SSH) "$(CD) && $(DC) up -d --force-recreate $(svc)"
 
-down: ## Stop all services
+down: _restic-idle ## Stop all services
 	$(SSH) "$(CD) && $(DC) down"
 
 ps: ## Show running containers
@@ -132,7 +132,7 @@ logs-follow: ## Follow a service's logs live: make logs-follow svc=<name>
 # locally; the structure is still fully validated.
 check: test ## Run all local validation: compose config + YAML/shell lint + regression suite
 	docker compose config --no-interpolate --quiet
-	uv run --no-project --with pyyaml python3 -c "import sys, yaml; [yaml.safe_load(open(f)) for f in sys.argv[1:]]" config/glance.yml config/cloudflared/config.yml uptime-kuma/monitors.yaml $(wildcard uptime-kuma/monitors.mini-door.generated.yaml)
+	uv run --no-project --with pyyaml python3 -c "import sys, yaml; [yaml.safe_load(open(f)) for f in sys.argv[1:]]" config/glance.yml config/cloudflared/config.yml config/host-agent/host.yaml config/host-agent/probe.yaml config/ntfy/server.yml uptime-kuma/monitors.yaml $(wildcard uptime-kuma/monitors.mini-door.generated.yaml)
 	@for f in scripts/*.sh setup.sh tests/*.sh; do bash -n "$$f" || exit 1; done
 	shellcheck -S warning scripts/*.sh setup.sh tests/*.sh
 
@@ -182,8 +182,8 @@ proton-bridge-deploy: ## Full deploy: git pull + rebuild proton-bridge (no cache
 # restarted after. `run` publishes no ports, so nothing is exposed while you are in the CLI.
 proton-bridge-login: ## Interactive Bridge CLI (login, change mode, info) — stops the daemon, restarts after
 	$(SSH) "$(CD) && $(DC) stop proton-bridge"
-	ssh -t homelab "$(CD) && $(DC) run --rm --no-deps proton-bridge cli"
-	$(SSH) "$(CD) && $(DC) up -d proton-bridge"
+	@rc=0; ssh -t homelab "$(CD) && $(DC) run --rm --no-deps proton-bridge cli" || rc=$$?; \
+		$(SSH) "$(CD) && $(DC) up -d proton-bridge" || exit 1; exit $$rc
 
 proton-bridge-restart: ## Restart proton-bridge container (no rebuild)
 	$(SSH) "$(CD) && $(DC) up -d --force-recreate proton-bridge"
@@ -210,8 +210,8 @@ builder-setup: ## Converge the low-weight buildx builder on the server and make 
 
 # ── Infrastructure ───────────────────────────────────────────────────────────
 
-caddy-reload: ## Force-recreate Caddy (picks up Caddyfile changes after git pull)
-	$(SSH) "$(CD) && $(DC) up -d --force-recreate caddy"
+caddy-reload: ## git pull + force-recreate Caddy (picks up Caddyfile changes)
+	$(SSH) "$(CD) && git pull && $(DC) up -d --force-recreate caddy"
 
 VENV_PYTHON := uptime-kuma/.venv/bin/python
 SYNC_BASE := $(OP) $(VENV_PYTHON) uptime-kuma/sync.py
@@ -246,6 +246,10 @@ test: ## Run the local regression suite — no network, no server
 	bash tests/test_watchdog_thermal.sh
 	bash tests/test_restic_drill.sh
 	bash tests/test_weatherorb_seal.sh
+	bash tests/test_weatherorb_restore_check.sh
+	bash tests/test_restic_check.sh
+	bash tests/test_make_targets.sh
+	bash tests/test_proton_bridge_healthcheck.sh
 
 # ── ntfy ─────────────────────────────────────────────────────────────────────
 # Subscribes the owner's ntfy account to config/ntfy/topics.txt (ntfy-mac follows the
@@ -271,8 +275,9 @@ _restic-idle:
 
 RESTIC_REPO := s3:https://s3.eu-central-003.backblazeb2.com/jkrumm/backups/homelab/restic
 
-restic-deploy: _restic-idle ## Deploy / refresh the restic-backup container
-	$(SSH) "$(CD) && git pull && $(DC) up -d restic-backup"
+# --force-recreate: excludes.txt is a single-file bind mount, so only a new container sees a pulled version.
+restic-deploy: _restic-idle ## git pull + recreate the restic-backup container
+	$(SSH) "$(CD) && git pull && $(DC) up -d --force-recreate restic-backup"
 
 restic-run: ## Trigger an unscheduled backup now (runs in foreground)
 	$(SSH) "$(CD) && $(DC) exec restic-backup /usr/local/bin/backup"

@@ -10,9 +10,12 @@
 #
 # Usage: verify-monitors.sh [monitors.json]   (a file replaces the Argo fetch — tests)
 # Env:   ARGO_URL (default http://127.0.0.1:7737), ARGO_TOKEN (default: secrets-run read op://common/api/SECRET)
-# Exit:  0 none DOWN, 1 DOWN monitors or the list could not be read.
+# Exit:  0 none DOWN, 1 DOWN monitors, the list could not be read, or a list that is not
+#        ready was last updated over five minutes ago.
 
 set -uo pipefail
+
+STALE_MAX_S=300
 
 command -v jq >/dev/null || { echo "UNHEALTHY: jq is required for the monitor check"; exit 1; }
 
@@ -32,7 +35,15 @@ echo "$resp" | jq -e '(.monitors | type == "array") and (.monitors | length > 0)
   || { echo "UNHEALTHY: Argo returned no monitor list"; exit 1; }
 
 state="$(echo "$resp" | jq -r '.status // "unknown"')"
-[ "$state" = "ready" ] || echo "NOTE: Argo monitor list status is '$state' (staleSince=$(echo "$resp" | jq -r '.staleSince // "null"'), lastError=$(echo "$resp" | jq -r '.lastError // "null"'))"
+if [ "$state" != "ready" ]; then
+  detail="status is '$state' (lastUpdatedAt=$(echo "$resp" | jq -r '.lastUpdatedAt // "null"'), lastError=$(echo "$resp" | jq -r '.lastError // "null"'))"
+  # A short reconnect keeps a current list; an old one says nothing about now.
+  # The stamp has milliseconds, which fromdateiso8601 rejects.
+  echo "$resp" | jq -e --argjson max "$STALE_MAX_S" \
+    '.lastUpdatedAt != null and (now - (.lastUpdatedAt | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)) <= $max' >/dev/null 2>&1 \
+    || { echo "UNHEALTHY: Argo monitor list is not current, $detail"; exit 1; }
+  echo "NOTE: Argo monitor list $detail"
+fi
 
 total="$(echo "$resp" | jq '[.monitors[] | select(.active and .type != "group")] | length')"
 pending="$(echo "$resp" | jq -r '[.monitors[] | select(.active and .type != "group" and .status == 2) | .name] | join(", ")')"
