@@ -8,11 +8,11 @@ facts:
   what: |-
     packages/host-agent/Dockerfile, packages/host-agent/patch-exporter.sh (new), docker-compose.yml, docs/host-agent.md.
   change: |-
-    - Copy patch-exporter.sh and build from the manifest it writes; the waitfor stage stays.
+    - Copy vps agent/patch-exporter.sh, keeping mode 755, and build from the manifest it writes; the waitfor stage stays.
     - A new image tag in both services, because a plain deploy builds only a missing image.
     - Correct the doc: which answers are retried.
   acceptance: |-
-    - The image build prints the patched version; a local collector test against a server that answers 530, then 200, delivers the batch.
+    - No Docker runs on the mini, so before the merge test natively: run patch-exporter.sh, build with ocb 0.165.0 in a temp dir (as vps agent/build.sh does), point otlphttp at a local server that answers 530, then 200. The log says it will retry and the batch arrives; the stock build drops it. The image itself is first built by make host-agent-deploy.
     - `make check` passes; make host-agent-deploy runs and both services report.
   decided: |-
     - A copy of the script, not a shared image: two repos, one page of shell: the sweep's.
