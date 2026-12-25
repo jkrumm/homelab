@@ -17,6 +17,7 @@ facts:
     - Delete the env line, the stale README parts and the script; README points at docs/backups.md for backup targets.
     - Audit repairs: cloudflared by `make restart svc=cloudflared` (`up -d` does nothing on a running container); the disk line names the guard script and the watchdog log.
     - README.md:318: no recursive chown and chmod over the whole big disk (it opens every dump to all users); name the folders that need it. docs/storage-layout.md:36 gets the missing folders.
+    - The audit compares the installed boot files with the repo (drop-ins, timers, user.slice weight, nofail, reboot time; README.md:284): nothing does today, and a missing one shows only at the next reboot.
   acceptance: |-
     - No `echo` or literal of a password left in .claude or docs (grep in the Issue).
     - `make check` and make verify pass; the audit skill's three commands run once.

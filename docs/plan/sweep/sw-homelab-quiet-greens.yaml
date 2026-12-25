@@ -20,6 +20,7 @@ facts:
     - The health check matches each socat listener by port, bracketed so its own shell cannot match: `pgrep -f 'TCP-LISTEN:14[3],'` and `'TCP-LISTEN:2[5],'`. Its test asserts that no pattern matches the command text (macOS pgrep skips ancestors, so running it on the mini proves nothing). proton-bridge-login starts the daemon again also when the CLI fails (Makefile:183).
     - The replay runs in a child bash with set -euo pipefail, plus a case with an unreadable crontab; the thermal case also asserts that no sample file exists.
     - make check parses the collector and ntfy configs.
+    - make down gets the guard that refuses while restic runs (Makefile:111).
   acceptance: |-
     - A fixture or stub per code fix, red before; for the two test changes, break the guard once. The mini has bash 3.2: drive restic-check.sh in subset mode.
     - After the merge make proton-bridge-deploy (a plain deploy does not rebuild this image); the container reads healthy.
