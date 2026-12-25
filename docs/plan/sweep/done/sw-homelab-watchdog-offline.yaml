@@ -1,7 +1,9 @@
 title: "The watchdog keeps repairing when 1Password or the internet is down"
 kind: chore
 prio: 20
-seat: {tier: opus, effort: medium, why: "Seat: opus because root script on a remote box that can restart and reboot; a wrong branch has no second chance."}
+seat: { tier: opus, effort: medium, why: "Seat: opus because root script on a remote box that can restart and reboot; a wrong branch has no second chance." }
+issue: 10800
+outcome: done
 facts:
   why: |-
     - load_credentials runs before every check and exits when `op whoami` or `op read` fails (scripts/homelab_watchdog.sh:101), so an outage or a spent 1Password budget stops all self-healing, silently at line 108.
