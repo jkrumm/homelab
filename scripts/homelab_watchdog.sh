@@ -1031,7 +1031,7 @@ restore_vpn_stack() {
     esac
 }
 
-# Makes up for a VPN restore skipped without credentials. Waits for the disk as well: a cycle
+# Makes up for a VPN restore that was noted and never ran. Waits for the disk as well: a cycle
 # on an unmounted HDD fails and is never retried.
 restore_pending_vpn_stack() {
     [[ -f "$VPN_RESTORE_PENDING_FILE" ]] && have_credentials || return 0
@@ -1063,8 +1063,9 @@ restart_docker_services() {
     log "Restarting Docker services..."
     docker_restart_allowed || return 1
     # Before the call: a restart that fails is still the one the hold at state 3 allows
-    # The VPN restore is noted here too: a later run may be the one that gets Docker up
-    have_credentials || touch "$OFFLINE_RESTART_FILE" "$VPN_RESTORE_PENDING_FILE"
+    have_credentials || touch "$OFFLINE_RESTART_FILE"
+    # Noted before the call as well: any way out short of restore_vpn_stack leaves it to a later run
+    touch "$VPN_RESTORE_PENDING_FILE"
 
     if systemctl restart docker; then
         log "Docker service restarted successfully"
@@ -1203,6 +1204,7 @@ force_docker_cleanup() {
     # No `docker stop` first: Docker does not start again what was stopped by hand, and the
     # compose call below covers this project only. A daemon restart brings everything back.
     # Stop and restart Docker daemon
+    touch "$VPN_RESTORE_PENDING_FILE"  # as in restart_docker_services
     systemctl stop docker
     sleep 10
     systemctl start docker

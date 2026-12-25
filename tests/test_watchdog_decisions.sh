@@ -582,6 +582,23 @@ check "failed restart, both back: vpn-cycle once" test "$(count "vpn-cycle --no-
 run
 check "failed restart, the run after: no vpn-cycle" not called vpn-cycle
 
+# With credentials too, a recovery that ends before its restore leaves it noted
+fresh; world docker=0
+run eval 'systemctl() { [[ "$1" == is-active ]] && return 0; call "systemctl $*"; return 1; }; main'
+check "failed restart with credentials: no vpn-cycle yet" not called vpn-cycle
+world docker=1; run
+check "failed restart with credentials, Docker back: vpn-cycle once" test "$(count "vpn-cycle --no-build")" = 1
+run
+check "failed restart with credentials, the run after: no vpn-cycle" not called vpn-cycle
+fresh; world docker=0; echo 3 > "$WATCHDOG_STATE_DIR/state"
+run eval 'eval "stub_$(declare -f docker)"; docker() { [[ "$1" != compose ]] || return 1; stub_docker "$@"; }; main'
+check "failed cleanup compose: the cleanup ran" called "systemctl stop docker"
+check "failed cleanup compose: no vpn-cycle yet" not called vpn-cycle
+world docker=1; run
+check "failed cleanup compose, Docker back: vpn-cycle once" test "$(count "vpn-cycle --no-build")" = 1
+run
+check "failed cleanup compose, the run after: no vpn-cycle" not called vpn-cycle
+
 # A healthy gluetun is not a running stack
 fresh; world gluetun="running healthy" qbittorrent=exited; touch "$WATCHDOG_STATE_DIR/vpn_restore_pending"; run
 check "gluetun healthy, qbittorrent stopped: one vpn-cycle" test "$(count "vpn-cycle --no-build")" = 1
