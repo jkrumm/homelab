@@ -9,16 +9,17 @@ facts:
     - The excludes for build, dist, target and .cache apply in every source (restic-excludes.txt:26), so documents in a folder of that name are left out.
     - One odd file name stops the archive sealing for good, unseen (scripts/weatherorb-archive-seal.sh:37). (second reader: confirmed)
   what: |-
-    scripts/restic-restore-check.sh, restic-excludes.txt, scripts/weatherorb-archive-seal.sh, docs/backups.md, docs/decisions.md, tests (a suite for the drill).
+    scripts/restic-restore-check.sh, restic-excludes.txt, scripts/weatherorb-archive-seal.sh, docs/backups.md, docs/decisions.md, tests (a suite for the drill, one for the seal), Makefile (the `test` target names each suite).
   change: |-
     - Compare the mounted sources with the snapshot: each mount point needs at least one file, else fail and name it.
     - Restore the newest complete nightly dump folder and check its SHA256SUMS; fail when none exists or it is over 48 h older than the snapshot.
     - Restore a fixed list of the application databases, each with its -wal file, independent of the sample and of the skip for changed files, and run PRAGMA quick_check on the copy (first find where an sqlite tool exists).
-    - Anchor the four build excludes to the development source. Leave node_modules, *.incomplete and *-journal.
-    - Seal the good files first, then exit non-zero.
+    - Anchor the four build excludes to the development source. Leave node_modules, *.incomplete and *-journal. A deploy does not reload this file (single-file bind mount, `up -d` keeps the container; this wins over docs/backups.md): after the push run `make restart svc=restic-backup` while restic is idle and read /excludes.txt inside the container.
+    - Seal the good files first, then exit non-zero. Take the whole path from each lsattr line: `awk '{print $2}'` cuts a name at its first space, which passes the name check and then crashes the etag step.
     - Write into docs/backups.md: how to bring back hidden object versions, and the rewire steps after a loss of the monitor data.
   acceptance: |-
     - Tests with a stub restic: missing source, old dump, broken checksum each exit non-zero and push down.
+    - Seal test with stubbed root tools: a name with a space and one with another odd character are reported, every good file is sealed, exit non-zero.
     - The first drill after deploy passes and names every source. The size the anchored excludes add is in the Issue before the merge.
   decided: |-
     - Retired final dump: no longer checked, still kept: the sweep's.

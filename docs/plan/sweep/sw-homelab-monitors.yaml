@@ -9,10 +9,10 @@ facts:
     - The two "- Uptime" monitors ask the BetterStack API and take any 200, so an outage it reports stays green (uptime-kuma/monitors.yaml:224).
     - Two paused WeatherOrb V1 watchdog monitors have no sender any more (line 621). (second reader: confirmed)
   what: |-
-    uptime-kuma/monitors.yaml, uptime-kuma/AGENTS.md, .claude/rules/uptime-kuma-monitors.md, tests/test_uptime_kuma_sync_guard.py.
+    uptime-kuma/monitors.yaml, uptime-kuma/AGENTS.md, .claude/rules/uptime-kuma-monitors.md, tests/test_uptime_kuma_sync_guard.py, docs/backups.md.
   change: |-
-    - maxretries 0 on Restic Check Weekly, Restic Read Check, Restic Restore Drill and MacMini Secret Seed; the daily ones stay at 1. Update the exception list in both documents.
-    - Push monitors under VPS > Infra for the mail-gateway backup and the drawing-object copy (interval 90000). Store both push URLs in the 1Password items of vps, never in git.
+    - maxretries 0 on Restic Check Weekly, Restic Read Check, Restic Restore Drill and MacMini Secret Seed; the daily ones stay at 1. Update the exception list in both documents, the `Uptime` row of the naming table (now `keyword`) and the "plus one retry" sentence for the restic jobs in docs/backups.md.
+    - Push monitors under VPS > Infra for the mail-gateway backup and the drawing-object copy (interval 90000). Store both push URLs in the 1Password items of vps, never in git. maxretries 1, retry_interval 3600. Their sender ships later (jkrumm/vps), and a push monitor with no beat goes DOWN after its interval, which turns `make verify` red here: once both URLs are stored, pause both by hand (api.pause_monitor; without an `active:` key the sync keeps that). Say in their monitors.yaml comment and in the Issue that the sender's Issue resumes them (api.resume_monitor).
     - HTTP monitors for the three sites in Websites.
     - The two "- Uptime" monitors become type keyword on the status field, after reading one real answer.
     - Remove the two V1 monitors, their comments and the loop in the test; correct comments that say 0 where the value is 1.

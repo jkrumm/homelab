@@ -11,14 +11,14 @@ facts:
   what: |-
     scripts/homelab_watchdog.sh, tests/test_watchdog_decisions.sh, docs/watchdog-behaviors.md, docs/backups.md.
   change: |-
-    - After a successful plain mount with Docker already up: restart or start only the services that bind the disk, not Docker; leave the backup container alone while restic runs.
-    - Before a Docker restart, cleanup or reboot: hold while restic runs, for a bounded number of runs, then go on.
+    - After a successful plain mount with Docker already up: `docker restart` or `start` only the containers with a mount under /mnt/hdd (found with docker inspect, homelab-private's included; never `compose up`), not Docker. Those with restart policy "no" (the VPN stack) come back through restore_vpn_stack. While restic runs leave the backup container alone, note that in a state file and restart it on a later run once restic is done; else it keeps the empty mounts and backs up without the disk.
+    - Before a Docker restart, cleanup or reboot: hold while restic runs, for a bounded number of runs, then go on. A held step is not a failed one: the escalation state stays as it is (a non-zero return today sets state 3 or 4, which walks on to the reboot).
     - Delete the two dead parts; name a missing fstab entry as such.
     - log() uses tee only on a terminal.
     - analyze_failure_and_recover runs the same four checks twice in a row (lines 1211 and 1346): keep the first.
     - Rewrite the ladder tables of docs/watchdog-behaviors.md (line 110) from the code: internet 0, 2, 3, reboot; Docker 0, 3, 4. Karakeep sits on the big disk, not the SSD (line 166).
   acceptance: |-
-    - Stubbed tests for: remount with Docker up, reopen return codes, restart guard, reboot limit, flagged branch, the restic hold and its end.
+    - Stubbed tests for: remount with Docker up, reopen return codes, restart guard, reboot limit, flagged branch, the restic hold (state unchanged) and its end, the late backup-container restart.
     - `make check` passes. No test on the live disk.
   decided: |-
     - The immutable guard on the empty mountpoint stays: the sweep's.
