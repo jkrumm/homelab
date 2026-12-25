@@ -25,8 +25,9 @@ one that is easy to miss: it needs the same export in `/root/.profile`, and **no
 this repo writes that file**. `setup.sh` creates it when absent, keeps it `0600`, and
 reports `Watchdog credentials: NOT CONFIGURED` in its closing summary when the export is
 still missing — but the value is a secret an operator pastes in by hand. That gap is what
-makes the failure silent: without the token `load_credentials()` exits 1, and the watchdog
-cannot alert about it, because its ntfy token is itself read through `op`.
+makes the failure silent: without the token the watchdog runs local repairs only and
+cannot alert about it, because its ntfy token is itself read through `op`; only its missing
+heartbeat shows in Uptime Kuma.
 
 The rule covers every op-wrapped cron entry, not just the watchdog's, which is why it
 lives here rather than in the watchdog's own doc.
@@ -41,7 +42,7 @@ sudo env -i HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/s
 `setup.sh` runs the same command (as `ROOT_OP_CHECK`) from its closing summary, so the
 `Watchdog credentials:` line is an authentication, not a match on the export line — a
 token that is present, expired or revoked passes a grep and still leaves the watchdog
-exiting 1. Each part of the shape is load-bearing. `env -i` drops the invoking
+without credentials. Each part of the shape is load-bearing. `env -i` drops the invoking
 environment, without which an `OP_SERVICE_ACCOUNT_TOKEN` already exported in the
 operator's shell makes `op whoami` succeed against *their* token; `PATH` is then passed
 explicitly, because `env -i` clears it and the apt package's `op` lives at `/usr/bin/op`

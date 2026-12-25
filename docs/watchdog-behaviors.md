@@ -67,11 +67,11 @@ The watchdog monitors Tailscale connectivity to ensure private services remain a
 
 1. `systemctl is-active tailscaled` — fast daemon pre-check
 2. `tailscale status >/dev/null` — functional check (daemon responding, authenticated, connected)
-3. Retry once after 5s pause if first attempt fails (handles transient DERP switches)
+3. Retry once after 5s pause if first attempt fails (handles transient DERP switches). Each call has 15 s (`TAILSCALE_STATUS_TIMEOUT`), so a hung daemon counts as down and cannot hold the lock
 
 **Architecture:** Tailscale is handled **independently** from the main health check pipeline:
 
-- Runs inline in `perform_health_checks()`, not in `analyze_failure_and_recover()`
+- Runs first in `perform_health_checks()`, before the mount check: Tailscale is the only way in, so a missing disk must not skip it. Not in `analyze_failure_and_recover()`
 - Does NOT affect the overall health check return value
 - Does NOT interact with the Docker/network escalation state (0-4)
 - Has its own state file (`/var/lib/homelab_watchdog/tailscale_failing`) to prevent notification spam
@@ -112,8 +112,10 @@ The watchdog monitors Tailscale connectivity to ensure private services remain a
 | 0-10 min        | 0→1   | Wait for natural recovery (checks every 60s)    |
 | 10-20 min       | 1→2   | Continue waiting, log warnings                  |
 | 20-30 min       | 2→3   | Restart network interface (won't fix ISP issue) |
-| 30+ min         | 3→4   | System reboot (attempt 1)                       |
-| After 3 reboots | 4     | Set `manual_intervention_required` flag         |
+| 30+ min         | 3     | Hold at 3, no reboot: 1Password is unreachable too (see scenario 9) |
+
+Only when 1Password still answers while the pings fail does state 3 lead to a reboot, and after
+3 reboots in a day to the `manual_intervention_required` flag.
 
 **Recovery:**
 Once internet returns, next watchdog run detects all healthy → auto-clears flag → resumes normal operation.
@@ -141,7 +143,7 @@ ntfy notifications are queued during outage, flushed when internet returns.
 | State | Action                                         |
 | ----- | ---------------------------------------------- |
 | 0→1   | Restart Docker daemon + `docker compose up -d` |
-| 3     | If still failing, aggressive Docker cleanup (stop containers, restart the daemon, `compose up -d`; no `docker system prune`) |
+| 3     | If still failing, aggressive Docker cleanup (stop and start the daemon, `compose up -d`; no `docker system prune`, no `docker stop`: Docker does not start again what was stopped by hand) |
 | 3→4   | System reboot                                  |
 
 **Recovery:**
@@ -230,12 +232,15 @@ Docker health check detects cloudflared is down → restarts Docker → cloudfla
 
 If Docker health, internet and the internal monitor pass but BetterStack is down → "external-only failure":
 
-| State | Action                                                                                                  |
-| ----- | ------------------------------------------------------------------------------------------------------- |
-| 0→1   | Restart `cloudflared caddy` once, re-check; recovered → state 0, still down → state 2                    |
-| 2+    | No host action (no NIC restart, cleanup or reboot), no new notification, state held, run reports failure |
+| Hold file | Action |
+|-|-|
+| absent | Restart `cloudflared caddy` once, re-check; still down → create `external_monitor_hold` |
+| present | No host action (no NIC restart, cleanup or reboot), no new notification, run reports failure |
 
-At state 2+ the log says the external monitor still reports down while the box is healthy
+The escalation state goes back to 0 in both cases, because every local check passes: the next real
+failure starts at the first rung. A run whose external check passes removes the file.
+
+On hold the log says the external monitor still reports down while the box is healthy
 (probably BetterStack, its token or the Cloudflare edge).
 
 ---
@@ -279,7 +284,7 @@ If BetterStack is genuinely down but homelab is healthy:
 
 - `check_internal_monitor` passes
 - `check_docker_health` passes
-- Diagnosed as external monitoring issue, not homelab problem: one `cloudflared caddy` restart, then the state is held
+- Diagnosed as external monitoring issue, not homelab problem: one `cloudflared caddy` restart, then the hold (scenario 4)
 
 ---
 
@@ -318,7 +323,7 @@ If BetterStack is genuinely down but homelab is healthy:
 
 ### 8. Long Outage Recovery (Auto-Healing)
 
-**Scenario:** ISP down for 6+ hours, triggers 3 reboots, manual intervention flag set.
+**Scenario:** the manual intervention flag was set during a long outage (3 reboots in a day).
 
 **Old behavior:** Watchdog suspended indefinitely until manual SSH to clear flag.
 
@@ -331,6 +336,28 @@ If BetterStack is genuinely down but homelab is healthy:
 5. If still unhealthy → stays in manual intervention mode
 
 This allows self-healing after extended outages without manual intervention.
+
+---
+
+### 9. 1Password Unreachable (outage, spent budget, bad token)
+
+`op whoami` and `op read` get 20 s each (`OP_TIMEOUT`). When `op` or a required token (BetterStack,
+ntfy) is missing, the run goes on without credentials:
+
+| Part | Without credentials |
+|-|-|
+| Local checks, mount and LUKS repair, Tailscale restart, Docker daemon restart, NIC restart | Run as usual |
+| External monitor without its token | Unknown, never counted as down |
+| `compose up -d`, `force_docker_cleanup`, `restore_vpn_stack`, reboot | Off |
+| Escalation state | Never above 3; at 3 the run holds without new notifications |
+| Notifications | Stay queued |
+| Heartbeat | Skipped, so the Kuma push monitor raises the alarm |
+
+A run without credentials that raised the state leaves `escalated_without_credentials`. The first
+failing run with credentials then starts the ladder again at 0: the skipped rungs must not count
+towards a reboot, and the Docker restart now includes compose.
+
+A missing `base-url` in `config/ntfy/server.yml` only stops the notifications and the heartbeat.
 
 ---
 
@@ -355,7 +382,10 @@ This allows self-healing after extended outages without manual intervention.
 | `DOCKER_RESTART_WAIT`            | 120s          | After Docker daemon restart             |
 | `DOCKER_COMPOSE_STABILIZE_WAIT`  | 60s           | For containers to fully start           |
 | `MAX_REBOOTS_PER_DAY`            | 3             | Prevents reboot loops                   |
-| `EXTERNAL_MONITOR_PATIENCE_WAIT` | 420s (7 min)  | Wait for BetterStack to detect recovery |
+| `EXTERNAL_MONITOR_PATIENCE_BUDGET` | 600s (10 min) | Once per recovery, polled every 60 s: wait for BetterStack to detect it |
+
+`verify_recovery` spends that budget only after the local checks pass, and succeeds when the box is
+healthy even if BetterStack still reports down: the next run treats that as external-only.
 
 ---
 
@@ -390,6 +420,8 @@ ssh homelab "sudo rm /var/lib/homelab_watchdog/manual_intervention_required"
 | -------------------------------------------------------- | ------------------------------ |
 | `/var/log/homelab_watchdog.log`                          | All watchdog activity          |
 | `/var/lib/homelab_watchdog/state`                        | Current escalation level (0-4) |
+| `/var/lib/homelab_watchdog/external_monitor_hold`        | External-only failure, restart already done |
+| `/var/lib/homelab_watchdog/escalated_without_credentials` | State was raised without credentials |
 | `/var/lib/homelab_watchdog/reboot_tracker`               | Reboot count for today         |
 | `/var/lib/homelab_watchdog/notification_queue`           | Queued notifications           |
 | `/var/lib/homelab_watchdog/manual_intervention_required` | Intervention flag              |
@@ -418,7 +450,7 @@ Notifications are sent to the ntfy `alerts` topic (priority 4 when a queued line
 
 ## Uptime Kuma Heartbeat
 
-The watchdog sends a heartbeat to an Uptime Kuma push monitor on every completed run.
+The watchdog sends a heartbeat to an Uptime Kuma push monitor on every completed run that has its credentials.
 
 **Purpose:** Secondary monitoring - if the watchdog itself stops running (cron failure, script crash), Uptime Kuma detects it.
 
@@ -427,7 +459,7 @@ The watchdog sends a heartbeat to an Uptime Kuma push monitor on every completed
 - Sent on every run completion (healthy or unhealthy)
 - Includes current escalation state in message
 - Pushes `status=down` when the manual-intervention flag exists or the state is 3 or higher, `status=up` for states 0-2
-- Gracefully skips if the push token (`op://homelab/uptime-kuma/PUSH_TOKEN`) is not readable
+- Skipped if the push token (`op://homelab/uptime-kuma/PUSH_TOKEN`) is not readable, or the run has no credentials or ntfy URL
 
 **Configuration:**
 
@@ -442,4 +474,7 @@ The watchdog sends a heartbeat to an Uptime Kuma push monitor on every completed
 `bash tests/test_watchdog_decisions.sh` sources the watchdog (no side effects, no root) and
 asserts the decision table with recording stubs: external-only failure, internal-only
 escalation without the NIC rung, Docker down, internet down, the real internal-monitor check
-against fixture JSON (maintenance and incidents pass), and the heartbeat status.
+against fixture JSON (maintenance and incidents pass), and the heartbeat status. Its sequence tests
+run `main` in a child bash with the script's own `set -e`, several runs in a row against one state
+directory: missing credentials, disk gone, Tailscale hanging, the external-only hold and the bounded
+`verify_recovery`.

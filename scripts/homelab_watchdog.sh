@@ -32,8 +32,18 @@ readonly DOCKER_COMPOSE_STABILIZE_WAIT=60  # Time for containers to fully start
 readonly INTERNET_CHECK_TIMEOUT=20
 readonly INTERNET_RECOVERY_WAIT=600  # Wait 10 minutes for internet to recover naturally
 readonly NETWORK_STABILIZE_WAIT=60  # Extended time for network to stabilize
-readonly EXTERNAL_MONITOR_PATIENCE_WAIT=420  # 7 minutes - wait for BetterStack to update (was 260)
-readonly EXTERNAL_MONITOR_RECHECK_ATTEMPTS=3  # How many times to recheck BetterStack
+# After a repair: how long to wait for BetterStack to notice. Below the 700 s interval of the
+# Kuma push monitor; the run holds the lock while it waits.
+readonly EXTERNAL_MONITOR_PATIENCE_BUDGET=600
+readonly EXTERNAL_MONITOR_POLL_INTERVAL=60
+# Set after the one cloudflared + caddy restart of an external-only failure; a passing
+# external check removes it
+readonly EXTERNAL_HOLD_FILE="${STATE_DIR}/external_monitor_hold"
+readonly TAILSCALE_STATUS_TIMEOUT=15
+readonly OP_TIMEOUT=20  # op whoami / op read only, never `op run`: it would cut a compose start
+# Set when a run without credentials raised the state: it skipped rungs, so the first run
+# with credentials starts the ladder again
+readonly OFFLINE_ESCALATION_FILE="${STATE_DIR}/escalated_without_credentials"
 readonly RECOVERY_VERIFICATION_RETRIES=3
 readonly RECOVERY_VERIFICATION_INTERVAL=30
 readonly MOUNT_RETRY_ATTEMPTS=3
@@ -91,35 +101,47 @@ _CRED_NTFY_TOKEN=""
 _NTFY_BASE_URL=""
 readonly NTFY_SERVER_CONFIG="/home/jkrumm/homelab/config/ntfy/server.yml"
 _CRED_UPTIME_KUMA=""
+_CREDENTIALS_OK=false
 
+# Never ends the run: an outage or a spent 1Password budget must not stop the local repairs.
+# Without credentials: no reboot, deep cleanup, VPN restore, compose, flush or heartbeat.
 load_credentials() {
-    if ! command -v op &>/dev/null; then
-        log "ERROR: op CLI not found"
-        exit 1
-    fi
-
-    if ! op whoami &>/dev/null; then
-        log "ERROR: OP_SERVICE_ACCOUNT_TOKEN not set or invalid"
-        exit 1
-    fi
-
-    # Read secrets from 1Password (not exported to child processes)
-    _CRED_BETTERSTACK="$(op read 'op://homelab/monitoring/BETTERSTACK_TOKEN')"
-    _CRED_NTFY_TOKEN="$(op read 'op://common/ntfy/TOKEN')"
-    _CRED_UPTIME_KUMA="$(op read 'op://homelab/uptime-kuma/PUSH_TOKEN' 2>/dev/null || echo '')"
-
-    # Validate required variables
-    if [[ -z "$_CRED_BETTERSTACK" || -z "$_CRED_NTFY_TOKEN" ]]; then
-        log "ERROR: Failed to read required secrets from 1Password"
-        exit 1
-    fi
-
     # ntfy base URL: the same file the ntfy container is configured from
     _NTFY_BASE_URL="$(sed -n 's/^base-url:[[:space:]]*"\{0,1\}\([^"[:space:]]*\)"\{0,1\}.*/\1/p' "$NTFY_SERVER_CONFIG" 2>/dev/null | head -n1 || true)"
     if [[ -z "$_NTFY_BASE_URL" ]]; then
-        log "ERROR: no base-url in $NTFY_SERVER_CONFIG"
-        exit 1
+        log "ERROR: no base-url in $NTFY_SERVER_CONFIG - notifications stay queued, no heartbeat"
     fi
+
+    if ! command -v op &>/dev/null; then
+        log "ERROR: op CLI not found - local checks and repairs only"
+        return 0
+    fi
+
+    if ! timeout "$OP_TIMEOUT" op whoami &>/dev/null; then
+        log "ERROR: 1Password unreachable or OP_SERVICE_ACCOUNT_TOKEN invalid - local checks and repairs only"
+        return 0
+    fi
+
+    # Read secrets from 1Password (not exported to child processes)
+    _CRED_BETTERSTACK="$(timeout "$OP_TIMEOUT" op read 'op://homelab/monitoring/BETTERSTACK_TOKEN' || true)"
+    _CRED_NTFY_TOKEN="$(timeout "$OP_TIMEOUT" op read 'op://common/ntfy/TOKEN' || true)"
+    _CRED_UPTIME_KUMA="$(timeout "$OP_TIMEOUT" op read 'op://homelab/uptime-kuma/PUSH_TOKEN' 2>/dev/null || true)"
+
+    if [[ -z "$_CRED_BETTERSTACK" || -z "$_CRED_NTFY_TOKEN" ]]; then
+        log "ERROR: Failed to read required secrets from 1Password - local checks and repairs only"
+        return 0
+    fi
+
+    _CREDENTIALS_OK=true
+}
+
+have_credentials() {
+    [[ "$_CREDENTIALS_OK" == true ]]
+}
+
+# A run that cannot send its notifications sends no heartbeat either, so Kuma raises the alarm
+can_report() {
+    have_credentials && [[ -n "$_NTFY_BASE_URL" ]]
 }
 
 # --------------------------------------------------
@@ -143,6 +165,11 @@ notify() {
 
 flush_notifications() {
     if [[ ! -s "$QUEUE_FILE" ]]; then
+        return 0
+    fi
+
+    if ! can_report; then
+        log "No credentials or ntfy URL - keeping notifications in queue"
         return 0
     fi
 
@@ -175,7 +202,7 @@ flush_notifications() {
 send_uptime_kuma_heartbeat() {
     # Optional: Send heartbeat to Uptime Kuma push monitor
     # Skip silently if token not configured (allows incremental deployment)
-    if [[ -z "${_CRED_UPTIME_KUMA:-}" ]]; then
+    if [[ -z "${_CRED_UPTIME_KUMA:-}" ]] || ! can_report; then
         return 0
     fi
 
@@ -190,7 +217,10 @@ send_uptime_kuma_heartbeat() {
         msg="state=$state,escalation-exhausted"
     fi
 
-    if curl -s --max-time 10 "http://localhost:3010/api/push/${_CRED_UPTIME_KUMA}?status=${status}&msg=${msg}&ping=" > /dev/null 2>&1; then
+    # The token is part of the URL, so the URL goes through a config file and never shows in ps
+    if curl -s --max-time 10 \
+           -K <(printf 'url = "http://localhost:3010/api/push/%s?status=%s&msg=%s&ping="\n' "$_CRED_UPTIME_KUMA" "$status" "$msg") \
+           > /dev/null 2>&1; then
         log_quiet "Uptime Kuma heartbeat sent (status=$status, state=$state)"
     else
         log "Failed to send Uptime Kuma heartbeat"
@@ -213,8 +243,14 @@ get_current_state() {
 }
 
 set_state() {
-    echo "$1" > "$STATE_FILE"
-    log "State changed to: $1"
+    local new="$1"
+    if ! have_credentials; then
+        if ((new > 3)); then new=3; fi
+        if ((new > $(get_current_state))); then touch "$OFFLINE_ESCALATION_FILE"; fi
+    fi
+    if ((new == 0)); then rm -f "$OFFLINE_ESCALATION_FILE"; fi
+    echo "$new" > "$STATE_FILE"
+    log "State changed to: $new"
 }
 
 # --------------------------------------------------
@@ -248,6 +284,12 @@ check_external_monitor() {
     local wait_for_recovery="${1:-false}"
     local verbose="${2:-true}"  # Add verbose parameter
 
+    # Unknown is not down: no repair may start because the token is missing
+    if [[ -z "$_CRED_BETTERSTACK" ]]; then
+        log_quiet "External monitor unknown (no BetterStack token) - not counted as a failure"
+        return 0
+    fi
+
     if [[ "$verbose" == "true" ]]; then
         log_quiet "Checking external monitor (BetterStack)..."
     fi
@@ -256,13 +298,13 @@ check_external_monitor() {
     check_betterstack_status() {
         local resp
         if ! resp=$(timeout "$HEALTH_CHECK_TIMEOUT" curl -s \
-                    -H "Authorization: Bearer $_CRED_BETTERSTACK" \
+                    -H @<(printf 'Authorization: Bearer %s\n' "$_CRED_BETTERSTACK") \
                     https://uptime.betterstack.com/api/v2/monitors/3001641 2>/dev/null); then
             return 1
         fi
 
-        echo "$resp" | jq -e '.data.attributes.status == "up"' &>/dev/null
-        return $?
+        echo "$resp" | jq -e '.data.attributes.status == "up"' &>/dev/null || return 1
+        rm -f "$EXTERNAL_HOLD_FILE"
     }
 
     # First attempt
@@ -303,23 +345,17 @@ check_external_monitor() {
         log "BetterStack reports down - waiting for monitor to detect recovery..."
         log "Note: BetterStack may take several minutes to detect changes"
 
-        # Multiple recheck attempts with increasing patience
-        local attempt=1
-        while [[ $attempt -le $EXTERNAL_MONITOR_RECHECK_ATTEMPTS ]]; do
-            log "Patience attempt $attempt/$EXTERNAL_MONITOR_RECHECK_ATTEMPTS - waiting ${EXTERNAL_MONITOR_PATIENCE_WAIT}s..."
-            sleep "$EXTERNAL_MONITOR_PATIENCE_WAIT"
-
-            log "Re-checking external monitor..."
+        # Wall clock, so slow API answers count against the budget too
+        local deadline=$((SECONDS + EXTERNAL_MONITOR_PATIENCE_BUDGET))
+        while ((SECONDS + EXTERNAL_MONITOR_POLL_INTERVAL <= deadline)); do
+            sleep "$EXTERNAL_MONITOR_POLL_INTERVAL"
             if check_betterstack_status; then
-                log "✅ BetterStack reports: UP (recovered after ${attempt} patience period(s))"
+                log "✅ BetterStack reports: UP"
                 return 0
             fi
-
-            log "BetterStack still reports down after patience period $attempt"
-            ((attempt++))
         done
 
-        log "⚠️ BetterStack still reports down after $EXTERNAL_MONITOR_RECHECK_ATTEMPTS attempts (${EXTERNAL_MONITOR_PATIENCE_WAIT}s each)"
+        log "⚠️ BetterStack still reports down after ${EXTERNAL_MONITOR_PATIENCE_BUDGET}s"
     fi
 
     return 1
@@ -449,13 +485,13 @@ check_tailscale_health() {
 
     # Functional check: can tailscale status succeed?
     # This verifies: daemon responding, node authenticated, connected to control plane
-    if tailscale status >/dev/null 2>&1; then
+    if timeout "$TAILSCALE_STATUS_TIMEOUT" tailscale status >/dev/null 2>&1; then
         return 0
     fi
 
     # Retry once after brief pause (transient during DERP switches or key rotation)
     sleep 5
-    if tailscale status >/dev/null 2>&1; then
+    if timeout "$TAILSCALE_STATUS_TIMEOUT" tailscale status >/dev/null 2>&1; then
         if [[ "$verbose" == "true" ]]; then
             log "✅ Tailscale: UP (recovered on retry)"
         fi
@@ -759,6 +795,9 @@ reopen_encrypted_hdd() {
 # --------------------------------------------------
 # Recovery verification with retries
 # --------------------------------------------------
+# Success means the box is healthy. The external monitor gets one patience budget once the local
+# checks pass; if it stays down, that is an external-only failure for the next run to handle,
+# not a reason to climb the ladder.
 verify_recovery() {
     log "Verifying recovery..."
 
@@ -768,16 +807,11 @@ verify_recovery() {
 
         # Check all systems (Tailscale excluded - handled independently)
         local internet_ok=false
-        local external_ok=false
         local internal_ok=false
         local docker_ok=false
 
         if check_internet_connectivity "false"; then
             internet_ok=true
-        fi
-
-        if check_external_monitor "true" "false"; then  # wait_for_recovery=true, verbose=false
-            external_ok=true
         fi
 
         if check_internal_monitor "false"; then  # verbose=false
@@ -788,12 +822,16 @@ verify_recovery() {
             docker_ok=true
         fi
 
-        if $internet_ok && $external_ok && $internal_ok && $docker_ok; then
-            log "✅ Recovery verification successful"
+        if $internet_ok && $internal_ok && $docker_ok; then
+            if check_external_monitor "true" "false"; then  # wait_for_recovery=true, verbose=false
+                log "✅ Recovery verification successful"
+            else
+                log "✅ Local recovery verified - external monitor still down, left to the next run"
+            fi
             return 0
         fi
 
-        log "Recovery verification failed: Internet=$internet_ok, External=$external_ok, Internal=$internal_ok, Docker=$docker_ok"
+        log "Recovery verification failed: Internet=$internet_ok, Internal=$internal_ok, Docker=$docker_ok (external not checked)"
 
         if [[ $attempt -lt $RECOVERY_VERIFICATION_RETRIES ]]; then
             log "Waiting ${RECOVERY_VERIFICATION_INTERVAL} seconds before next verification attempt..."
@@ -842,6 +880,11 @@ wait_for_internet_recovery() {
 # ensures the VPN stack is restored as part of the same recovery operation.
 # Non-fatal: if vpn-cycle.sh fails, vpn-watchdog will handle it on its own.
 restore_vpn_stack() {
+    if ! have_credentials; then
+        log "No credentials - skipping VPN restore, vpn-watchdog will handle it"
+        return 0
+    fi
+
     if [[ ! -x "$HOMELAB_PRIVATE_VPN_CYCLE" ]]; then
         log "⚠️ vpn-cycle.sh not found at $HOMELAB_PRIVATE_VPN_CYCLE — skipping VPN restore"
         return 0
@@ -883,6 +926,13 @@ restart_docker_services() {
     if systemctl restart docker; then
         log "Docker service restarted successfully"
         sleep "$DOCKER_RESTART_WAIT"
+
+        if ! have_credentials; then
+            log "No credentials - daemon restart only, compose waits for the next run with credentials"
+            check_docker_health "false" || return 1
+            verify_recovery
+            return $?
+        fi
 
         # Start docker-compose services
         if cd "$HOMELAB_DIR" && op run --env-file="$ENV_TPL" -- docker compose up -d; then
@@ -999,15 +1049,15 @@ handle_tailscale_recovery() {
 }
 
 force_docker_cleanup() {
+    if ! have_credentials; then
+        log "No credentials - deep Docker cleanup is off"
+        return 1
+    fi
     docker_restart_allowed || return 1
     log "Performing aggressive Docker cleanup and restart..."
 
-    # Stop all containers gracefully first
-    if docker ps -q | grep . > /dev/null; then
-        log "Stopping all running containers..."
-        docker ps -q | xargs -r docker stop || true
-    fi
-
+    # No `docker stop` first: Docker does not start again what was stopped by hand, and the
+    # compose call below covers this project only. A daemon restart brings everything back.
     # Stop and restart Docker daemon
     systemctl stop docker
     sleep 10
@@ -1147,6 +1197,11 @@ check_manual_intervention_flag() {
 }
 
 reboot_system() {
+    if ! have_credentials; then
+        log "🛑 No credentials - reboot is off"
+        return 1
+    fi
+
     # Check if manual intervention is required
     if ! check_reboot_limits; then
         log "🛑 Reboot aborted - manual intervention required"
@@ -1191,6 +1246,12 @@ analyze_failure_and_recover() {
     if [[ ! "$current_state" =~ ^[0-4]$ ]]; then
         current_state=0
         set_state 0
+    fi
+
+    if have_credentials && [[ -f "$OFFLINE_ESCALATION_FILE" ]]; then
+        log "Credentials are back - the ladder starts again, rungs were skipped without them"
+        set_state 0
+        current_state=0
     fi
 
     log "Current escalation state: $current_state"
@@ -1241,7 +1302,9 @@ analyze_failure_and_recover() {
     log "Proceeding with recovery actions..."
 
     # Check mount integrity first - if this fails, try to recover it
+    local mount_ok=true
     if ! check_mount_integrity "false"; then
+        mount_ok=false
         log "🔍 DIAGNOSIS: Critical mount failure detected"
 
         # Try to recover the mount first
@@ -1333,6 +1396,10 @@ analyze_failure_and_recover() {
                         return 1
                         ;;
                     *)
+                        if ! have_credentials; then
+                            hold_without_credentials
+                            return 1
+                        fi
                         log "🔍 DIAGNOSIS: Persistent mount failure - system reboot required"
                         notify "🚨 CRITICAL MOUNT FAILURE" "Storage persistently inaccessible - system reboot initiated"
                         reboot_system
@@ -1366,6 +1433,17 @@ analyze_failure_and_recover() {
     fi
 
     log "Failure analysis: Internet=$internet_ok, External=$external_ok, Internal=$internal_ok, Docker=$docker_ok"
+
+    local box_ok=false
+    if $mount_ok && $internet_ok && $internal_ok && $docker_ok; then
+        box_ok=true
+    fi
+
+    # From state 3 on every rung is a reboot or a deep cleanup, both off without credentials
+    if ! have_credentials && ! $box_ok && ((current_state >= 3)); then
+        hold_without_credentials
+        return 1
+    fi
 
     # If we've been in escalation state 3+ for multiple cycles and still failing, consider reboot
     if [[ "$current_state" -ge 3 ]]; then
@@ -1423,7 +1501,7 @@ analyze_failure_and_recover() {
         log "🔍 DIAGNOSIS: Docker service failure - containers down"
 
         case "$current_state" in
-            0|1|2)  # 2 is also where an external-only failure holds the state
+            0|1|2)  # 2 is where an internet loss leaves the state
                 log "RECOVERY ACTION: Restarting Docker services"
                 notify "🐳 Docker Issue" "Containers down - restarting Docker services"
 
@@ -1459,32 +1537,33 @@ analyze_failure_and_recover() {
     elif $internet_ok && $docker_ok && ! $external_ok && $internal_ok; then
         # Everything on the box is healthy and only the external monitor (BetterStack)
         # reports down: transient, or a monitor/token/Cloudflare-edge problem that no
-        # action on this host can fix. One cloudflared + caddy restart, then hold.
+        # action on this host can fix. One cloudflared + caddy restart, then a quiet hold in
+        # its own file: the state goes back to 0, so a real failure starts at the first rung.
         log "🔍 DIAGNOSIS: External monitor down, box healthy - external access path or external monitor issue"
 
-        case "$current_state" in
-            0|1)
-                log "RECOVERY ACTION: Restarting external access services (cloudflared + caddy)"
-                notify "🔄 External Access" "BetterStack reports down but internal healthy - restarting cloudflared + caddy"
+        if $box_ok && [[ "$current_state" != "0" ]]; then
+            notify "🟢 System Restored" "The box is healthy again - escalation reset (the external monitor still reports down)"
+            set_state 0
+        fi
 
-                docker restart cloudflared caddy 2>/dev/null || true
-                sleep 30
+        if [[ -f "$EXTERNAL_HOLD_FILE" ]]; then
+            log "External monitor still reports down while the box is healthy (probably BetterStack, its token or the Cloudflare edge) - no host action"
+            return 1
+        fi
 
-                if check_external_monitor "false" "false"; then
-                    notify "✅ External Access Restored" "cloudflared + caddy restart fixed external access"
-                    set_state 0
-                    return 0
-                else
-                    log "External still down after cloudflared+caddy restart - holding at state 2"
-                    set_state 2
-                    return 1
-                fi
-                ;;
-            *)
-                log "External monitor still reports down while the box is healthy (probably BetterStack, its token or the Cloudflare edge) - no host action, state held at $current_state"
-                return 1
-                ;;
-        esac
+        log "RECOVERY ACTION: Restarting external access services (cloudflared + caddy)"
+        notify "🔄 External Access" "BetterStack reports down but internal healthy - restarting cloudflared + caddy"
+
+        docker restart cloudflared caddy 2>/dev/null || true
+        sleep 30
+
+        if check_external_monitor "false" "false"; then
+            notify "✅ External Access Restored" "cloudflared + caddy restart fixed external access"
+            return 0
+        fi
+        log "External still down after cloudflared+caddy restart - holding, no further host action"
+        touch "$EXTERNAL_HOLD_FILE"
+        return 1
 
     elif $internet_ok && $docker_ok && ! $internal_ok; then
         # Internal monitor (UptimeKuma localhost) down with Docker OK — genuinely
@@ -1520,9 +1599,22 @@ analyze_failure_and_recover() {
     fi
 }
 
+# The reboot and the deep cleanup need credentials: stay at 3 and wait for them, quietly
+hold_without_credentials() {
+    log "No credentials - reboot and deep cleanup are off, holding at state 3"
+    if (($(get_current_state) != 3)); then
+        set_state 3
+    fi
+}
+
 escalated_recovery() {
     local current_state
     current_state=$(get_current_state)
+
+    # The deep cleanup is off without credentials: state 2 gets the plain restart instead
+    if ! have_credentials && [[ "$current_state" == "2" ]]; then
+        current_state=1
+    fi
 
     case "$current_state" in
         2|3)
@@ -1582,7 +1674,16 @@ perform_health_checks() {
     local docker_ok=false
     local mounts_ok=false
 
-    # Check mount integrity FIRST - if this fails, nothing else will work
+    # Tailscale first: it is the only way in, so a missing disk must not skip it.
+    # Handled independently, doesn't affect overall result: it has its own recovery
+    # (restart tailscaled) and notification state and doesn't trigger Docker/network escalation.
+    if check_tailscale_health "true"; then
+        handle_tailscale_recovery  # clear failure flag if was previously failing
+    else
+        handle_tailscale_failure || true  # restart tailscaled, notify once on failure
+    fi
+
+    # Mount integrity next - if this fails, the checks below are skipped
     if check_mount_integrity; then  # Default verbose=true for main health checks
         mounts_ok=true
     else
@@ -1611,15 +1712,6 @@ perform_health_checks() {
         docker_ok=true
     fi
 
-    # Tailscale: handled independently, doesn't affect overall result.
-    # Has its own recovery (restart tailscaled) and notification state
-    # to avoid spamming. Doesn't trigger Docker/network escalation.
-    if check_tailscale_health "true"; then
-        handle_tailscale_recovery  # clear failure flag if was previously failing
-    else
-        handle_tailscale_failure   # restart tailscaled, notify once on failure
-    fi
-
     # Only log failures and summary
     local failed_checks=()
     if ! $mounts_ok; then
@@ -1640,7 +1732,11 @@ perform_health_checks() {
 
     # Evaluate results (Tailscale excluded - handled independently above)
     if $external_ok && $internal_ok && $docker_ok && $internet_ok && $mounts_ok; then
-        log_quiet "🟢 All systems healthy"
+        if [[ -n "$_CRED_BETTERSTACK" ]]; then
+            log_quiet "🟢 All systems healthy"
+        else
+            log_quiet "🟢 Box healthy, external monitor unknown"
+        fi
         return 0
     else
         log "❌ Failed checks: ${failed_checks[*]}"
@@ -1664,7 +1760,7 @@ main() {
     init_runtime
     log_quiet "=== HomeLab WatchDog Started (PID: $$) ==="
 
-    # Load configuration (needed for health checks)
+    # Without credentials the run goes on with local checks and repairs
     load_credentials
 
     if ! command -v jq &>/dev/null; then

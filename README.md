@@ -599,7 +599,7 @@ make restic-prune       # quarterly, from your Mac, uses the master B2 key
 
 4. Test the self-healing script under root's cron shell (profile sourced). Running
    `sudo ./scripts/…` alone skips `/root/.profile`, so the script's `op whoami` fails
-   before any check runs:
+   and the run does local checks and repairs only:
    ```bash
    sudo sh -c '. /root/.profile && ./scripts/homelab_watchdog.sh'
    ```

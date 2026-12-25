@@ -304,7 +304,7 @@ if [ ! -f /root/.profile ]; then
   # the user pastes in below is a secret.
   ( umask 077; cat > /root/.profile <<'PROFILE'
 # Read by the watchdog cron line (docs/decisions.md -> 1Password CLI in cron shells).
-# Export the service-account token below — without it the watchdog exits 1 and
+# Export the service-account token below — without it the watchdog only repairs locally and
 # cannot alert, because its ntfy token is itself read through `op`.
 PROFILE
   )
@@ -434,11 +434,11 @@ crontab -l 2>/dev/null | grep -F "$WATCHDOG_SCRIPT" > /dev/null && echo "active"
 echo -n "Watchdog credentials: "
 # Authenticates rather than grepping /root/.profile for the export line: a token
 # that is present but expired, revoked or quoted unparseably passes a grep and
-# still leaves the watchdog exiting 1 without being able to alert.
+# still leaves the watchdog unable to alert, reboot or run compose.
 if [ -r /root/.profile ] && sh -c "$ROOT_OP_CHECK" >/dev/null 2>&1; then
   echo "configured"
 else
-  echo "NOT CONFIGURED — the watchdog exits 1 and cannot alert;"
+  echo "NOT CONFIGURED — the watchdog repairs locally only and cannot alert;"
   echo "                     export OP_SERVICE_ACCOUNT_TOKEN in /root/.profile"
 fi
 
