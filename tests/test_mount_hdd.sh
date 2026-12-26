@@ -43,11 +43,13 @@ run "fstab wins the mount" no lost yes yes
 run "mount fails" no fail no yes
 
 # The script alone cannot win against the fsck of fstab's mount, so the unit waits for it.
-if grep -qx 'After=mnt-hdd.mount' config/systemd/mount-hdd.service; then
-  echo "PASS: unit is ordered after the fstab mount"
-else
-  echo "FAIL: config/systemd/mount-hdd.service lacks After=mnt-hdd.mount"
-  failed=1
-fi
+for line in After=mnt-hdd.mount Requires=mnt-hdd.mount; do
+  if grep -qx "$line" config/systemd/mount-hdd.service; then
+    echo "PASS: unit has $line"
+  else
+    echo "FAIL: config/systemd/mount-hdd.service lacks $line"
+    failed=1
+  fi
+done
 
 exit "$failed"

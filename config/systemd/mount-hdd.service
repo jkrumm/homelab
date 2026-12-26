@@ -3,7 +3,9 @@ Description=Mount Encrypted HDD
 Before=docker.service
 After=systemd-cryptsetup@encrypted_partition.service
 # fstab's mount runs first: mounting while its fsck holds the disk fails with "busy".
+# Requires: when that fsck fails, do not mount the unrepaired disk here either.
 After=mnt-hdd.mount
+Requires=mnt-hdd.mount
 
 [Service]
 Type=oneshot
