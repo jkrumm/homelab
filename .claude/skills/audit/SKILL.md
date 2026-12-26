@@ -269,7 +269,7 @@ For each CRITICAL and WARN finding: auto-fix reversible remediations (container 
 | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Main stack container not running       | `make restart svc=<name>` in the local checkout (the Makefile target runs compose over SSH with secrets from `op run`; raw `docker compose` misses them) |
 | Private stack container not running    | `ssh homelab "cd ~/homelab-private && make up"`                                                                                                                                     |
-| Container restart count >3             | Show `docker logs <name> --tail=20`, offer `docker compose restart <name>` in appropriate stack dir                                                                                 |
+| Container restart count >3             | Show `docker logs <name> --tail=20`, then offer: main stack `make restart svc=<name>` in the local checkout; private stack `ssh homelab "cd ~/homelab-private && make up"` |
 | Main watchdog escalation 1-2 | Show recent log, offer the **reset** command below |
 | Main watchdog escalation 3-4 | Same reset, plus investigate root cause in logs |
 | `manual_intervention_required` present | Offer the **clear-flag** command below |
