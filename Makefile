@@ -250,6 +250,7 @@ test: ## Run the local regression suite — no network, no server
 	bash tests/test_restic_check.sh
 	bash tests/test_make_targets.sh
 	bash tests/test_proton_bridge_healthcheck.sh
+	bash tests/test_mount_hdd.sh
 
 # ── ntfy ─────────────────────────────────────────────────────────────────────
 # Subscribes the owner's ntfy account to config/ntfy/topics.txt (ntfy-mac follows the
