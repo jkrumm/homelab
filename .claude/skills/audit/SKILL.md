@@ -9,7 +9,7 @@ context: main
 Run a full health audit of the homelab server across 8 sequential phases, then offer to fix each issue found.
 
 **Context:** main (interactive — repair actions require confirmation)
-**Execution:** Always via `ssh homelab "..."` — never local commands
+**Execution:** Gather data via `ssh homelab "..."` — never local commands; a repair row names its own path (the main-stack restart is a local `make restart`)
 **Scope:** Both `~/homelab` (main stack) and `~/homelab-private` (private stack)
 
 ---
@@ -267,7 +267,7 @@ For each CRITICAL and WARN finding: auto-fix reversible remediations (container 
 
 | Finding                                | Proposed Fix                                                                                                                                                                        |
 | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Main stack container not running       | `ssh homelab "cd ~/homelab && op run --env-file=.env.tpl -- docker compose up -d <name>"`                                                                                           |
+| Main stack container not running       | `make restart svc=<name>` in the local checkout (the Makefile target runs compose over SSH with secrets from `op run`; raw `docker compose` misses them) |
 | Private stack container not running    | `ssh homelab "cd ~/homelab-private && make up"`                                                                                                                                     |
 | Container restart count >3             | Show `docker logs <name> --tail=20`, offer `docker compose restart <name>` in appropriate stack dir                                                                                 |
 | Main watchdog escalation 1-2 | Show recent log, offer the **reset** command below |
